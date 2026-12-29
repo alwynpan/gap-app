@@ -1,3 +1,7 @@
+// The database container runs in UTC. A different zone here exposes timestamps
+// that lose their offset, which a UTC CI runner would otherwise hide.
+process.env.TZ = 'Australia/Melbourne';
+
 module.exports = {
   testEnvironment: 'node',
   // Set process.env BEFORE any modules are loaded

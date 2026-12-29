@@ -418,6 +418,43 @@ describe('POST /api/auth/forgot-password', () => {
 // POST /api/auth/set-password
 // ---------------------------------------------------------------------------
 describe('POST /api/auth/set-password', () => {
+  // The suite runs in a non-UTC zone (jest.integration.config.js) while the
+  // database runs in UTC, so an expiry stored without its zone shifts by hours.
+  it('refuses a token that expired one minute ago and leaves the password unchanged', async () => {
+    expect(new Date().getTimezoneOffset()).not.toBe(0);
+    const PasswordResetToken = require('../../src/models/PasswordResetToken');
+    const user = await createUser({ username: 'expired1', email: 'expired1@test.com' });
+    const { token } = await PasswordResetToken.create(user.id, 'reset', -1 / 60);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/set-password',
+      payload: { token, password: 'NewPass456!' },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(await loginAs(app, 'expired1', user.password)).toBeTruthy();
+  });
+
+  it('expires a link exactly the requested number of hours after creation', async () => {
+    const PasswordResetToken = require('../../src/models/PasswordResetToken');
+    const user = await createUser({ username: 'expiry24', email: 'expiry24@test.com' });
+    const lifetimeMs = 24 * 60 * 60 * 1000;
+
+    const before = Date.now();
+    await PasswordResetToken.create(user.id, 'reset', 24);
+    const after = Date.now();
+
+    // Read the epoch in SQL: a Date round trip would undo a lost offset.
+    const { rows } = await getPool().query(
+      `SELECT ROUND(EXTRACT(EPOCH FROM expires_at) * 1000)::float AS ms
+       FROM password_reset_tokens WHERE user_id = $1`,
+      [user.id]
+    );
+    expect(rows[0].ms).toBeGreaterThanOrEqual(before + lifetimeMs);
+    expect(rows[0].ms).toBeLessThanOrEqual(after + lifetimeMs);
+  });
+
   it('returns 400 for invalid/missing token', async () => {
     const res = await app.inject({
       method: 'POST',

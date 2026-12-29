@@ -219,6 +219,29 @@ describe('Legacy database upgrade', () => {
     ]);
   });
 
+  // The session zone differs from UTC to prove the conversion does not use it.
+  it('interprets zoneless link expiries from before migration 018 as UTC', async () => {
+    const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, '018_password_token_expiry_timestamptz.sql'), 'utf8');
+    const client = await legacy.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SET LOCAL TIME ZONE 'Australia/Melbourne'`);
+      await client.query('ALTER TABLE password_reset_tokens ALTER COLUMN expires_at TYPE TIMESTAMP');
+      await client.query(
+        `INSERT INTO password_reset_tokens (user_id, token, expires_at)
+         SELECT id, 'pre-018', '2026-01-15 09:00:00' FROM users WHERE username = 'legacystu'`
+      );
+
+      await client.query(sql);
+
+      const { rows } = await client.query(`SELECT expires_at FROM password_reset_tokens WHERE token = 'pre-018'`);
+      expect(rows[0].expires_at.toISOString()).toBe('2026-01-15T09:00:00.000Z');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
   it('is idempotent when createSQL is applied a second time', async () => {
     const before = await columnsOf(legacy.pool);
     await expect(legacy.pool.query(createSQL)).resolves.toBeDefined();
