@@ -602,6 +602,90 @@ describe('GET /api/assignments/:id/export-mappings', () => {
 });
 
 // ---------------------------------------------------------------------------
+// GET /api/assignments/:id/import-preview
+// ---------------------------------------------------------------------------
+describe('GET /api/assignments/:id/import-preview', () => {
+  let assignment;
+
+  const getPreview = (id, token) =>
+    app.inject({
+      method: 'GET',
+      url: `/api/assignments/${id}/import-preview`,
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    });
+
+  beforeEach(async () => {
+    assignment = await createAssignment({ subjectId: subject.id, name: 'PreviewA' });
+  });
+
+  it('returns only the members and groups of this assignment, without extra personal data', async () => {
+    const sibling = await createAssignment({ subjectId: subject.id, name: 'PreviewB' });
+    const group = await createGroup({ assignmentId: assignment.id, name: 'TeamA', maxMembers: 3 });
+    const siblingGroup = await createGroup({ assignmentId: sibling.id, name: 'TeamB' });
+    const inSibling = await createUser({ username: 'insibling', email: 'insibling@test.com' });
+    const suspended = await createUser({ username: 'suspended', email: 'suspended@test.com' });
+    const otherSubject = await createSubject({ name: 'OtherSubject' });
+    const outsider = await createUser({ username: 'outsider', email: 'outsider@test.com' });
+
+    await addUserToSubject(user1.id, subject.id);
+    await addUserToSubject(inSibling.id, subject.id);
+    await addUserToSubject(suspended.id, subject.id, false);
+    await addUserToSubject(outsider.id, otherSubject.id);
+    await addUserToGroup(user1.id, group.id, assignment.id);
+    // A group in a sibling assignment is not a conflict for this import.
+    await addUserToGroup(inSibling.id, siblingGroup.id, sibling.id);
+
+    const res = await getPreview(assignment.id, adminToken);
+
+    expect(res.statusCode).toBe(200);
+    const { users, groups } = JSON.parse(res.body);
+    const member = (user, overrides) => ({
+      id: user.id,
+      email: user.email,
+      role_name: 'user',
+      membership_enabled: true,
+      current_group_id: null,
+      ...overrides,
+    });
+    expect(users).toHaveLength(3);
+    expect(users).toEqual(
+      expect.arrayContaining([
+        member(user1, { current_group_id: group.id }),
+        member(inSibling),
+        member(suspended, { membership_enabled: false }),
+      ])
+    );
+    expect(groups).toEqual([{ id: group.id, name: 'TeamA', max_members: 3, member_count: 1 }]);
+  });
+
+  it('managing AM can preview; non-managing AM and subject member get 403', async () => {
+    await assignManager(am1.id, assignment.id);
+    await addUserToSubject(user1.id, subject.id);
+    // Managing a sibling assignment in the same subject must not be enough.
+    const sibling = await createAssignment({ subjectId: subject.id, name: 'PreviewSibling' });
+    const am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'assignment_manager' });
+    await assignManager(am2.id, sibling.id);
+    const am2Token = await loginAs(app, 'am2', 'TestPass123!');
+
+    expect((await getPreview(assignment.id, amToken)).statusCode).toBe(200);
+    for (const token of [am2Token, userToken]) {
+      const res = await getPreview(assignment.id, token);
+      expect(res.statusCode).toBe(403);
+      expect(res.body).not.toContain('user1@test.com');
+    }
+  });
+
+  it('returns 401 without token', async () => {
+    expect((await getPreview(assignment.id)).statusCode).toBe(401);
+  });
+
+  it('returns 400 for invalid UUID and 404 for unknown assignment', async () => {
+    expect((await getPreview('not-a-uuid', adminToken)).statusCode).toBe(400);
+    expect((await getPreview('00000000-0000-0000-0000-000000000000', adminToken)).statusCode).toBe(404);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // POST /api/assignments/:id/import-mappings
 // ---------------------------------------------------------------------------
 describe('POST /api/assignments/:id/import-mappings', () => {

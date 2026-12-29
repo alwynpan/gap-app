@@ -75,12 +75,12 @@ tests/
     ├── access-control.spec.js        # Role-based route access
     ├── admin.spec.js                 # Admin CRUD: users and groups (incl. error paths)
     ├── assignment-manager.spec.js    # AM capabilities and restrictions
-    ├── user.spec.js                  # Regular user: dashboard, group join/leave
+    ├── user.spec.js                  # Regular user: dashboard, group join/leave, group members
     ├── dashboard-advanced.spec.js    # Feeling Lucky, group join lock effect
     ├── forgot-password.spec.js       # ForgotPassword and SetPassword flows
     ├── groups-advanced.spec.js       # Bulk create, enable/disable, limit, import/export CSV
     ├── settings.spec.js              # Group join lock toggle
-    ├── users-advanced.spec.js        # Enable/disable users, edit name, delete constraints
+    ├── users-advanced.spec.js        # Enable/disable users, edit name, manage subjects, delete constraints
     ├── change-password.spec.js       # Change password modal (success and error paths)
     ├── bulk-operations.spec.js       # Bulk delete users/groups, send setup emails
     ├── import-users.spec.js          # Import users via CSV wizard
@@ -238,14 +238,15 @@ Tests what an Assignment Manager can and cannot do.
 
 Tests what a regular user can do on their dashboard.
 
-| Test                                            | What it verifies                                                                     |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------ |
-| sees dashboard with profile information         | Dashboard shows the user's username and role                                         |
-| sees "My Group" section when not in a group     | When no groups exist, the "No available groups to join" message is shown             |
-| can join a group from the dashboard             | User can click Join for an available group and their profile reflects the assignment |
-| cannot access /users — redirected to dashboard  | Route guard blocks the users page                                                    |
-| cannot access /groups — redirected to dashboard | Route guard blocks the groups page                                                   |
-| can leave a group after joining                 | Leave Group button is visible once in a group; clicking it clears the assignment     |
+| Test                                            | What it verifies                                                                          |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| sees dashboard with profile information         | Dashboard shows the user's username and role                                              |
+| sees "My Group" section when not in a group     | When no groups exist, the "No available groups to join" message is shown                  |
+| can join a group from the dashboard             | User can click Join for an available group and their profile reflects the assignment      |
+| cannot access /users — redirected to dashboard  | Route guard blocks the users page                                                         |
+| cannot access /groups — redirected to dashboard | Route guard blocks the groups page                                                        |
+| can leave a group after joining                 | Leave Group button is visible once in a group; clicking it clears the assignment          |
+| can show and hide the members of their group    | Show Members lists only the members of the user's own group; Hide Members closes the list |
 
 ---
 
@@ -355,6 +356,12 @@ Tests admin management of user status and display name via the Edit User modal, 
 | admin can re-enable a disabled user         | Checking Enabled in the edit modal and saving changes the user's row to show "Active"                    |
 | admin can edit user first and last name     | Updating First Name and Last Name in the edit modal and saving reflects "New Updated" in the Name column |
 
+**Manage Subjects**
+
+| Test                                                                           | What it verifies                                                                   |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| admin removes a user from one subject; its group goes, the other subject stays | Clearing a subject and saving deletes that enrolment and its group membership only |
+
 **Delete User — constraints**
 
 | Test                                       | What it verifies                                                                 |
@@ -430,7 +437,7 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `forgot-password.spec.js`    |      13 |
 | `change-password.spec.js`    |       3 |
 | `admin.spec.js`              |      11 |
-| `user.spec.js`               |       7 |
+| `user.spec.js`               |       8 |
 | `assignment-manager.spec.js` |       7 |
 | `am-scoping.spec.js`         |       7 |
 | `subjects.spec.js`           |       9 |
@@ -442,11 +449,11 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `join-constraints.spec.js`   |       4 |
 | `settings.spec.js`           |       6 |
 | `dashboard-advanced.spec.js` |       5 |
-| `users-advanced.spec.js`     |       6 |
+| `users-advanced.spec.js`     |       7 |
 | `typed-deletion.spec.js`     |       6 |
 | `bulk-operations.spec.js`    |       4 |
 | `import-users.spec.js`       |       5 |
-| **Total**                    | **156** |
+| **Total**                    | **158** |
 
 ---
 

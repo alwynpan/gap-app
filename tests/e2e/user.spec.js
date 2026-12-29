@@ -78,6 +78,26 @@ test.describe('Regular User', () => {
     await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible();
   });
 
+  test('can show and hide the members of their group', async ({ page }) => {
+    const group = await createGroup({ assignmentId: assignment.id, name: 'MemberGroup' });
+    const otherGroup = await createGroup({ assignmentId: assignment.id, name: 'OtherGroup' });
+    await createUser({ username: 'mate', email: 'mate@test.com', firstName: 'Mia', lastName: 'Mate' });
+    await createUser({ username: 'stranger', email: 'stranger@test.com', firstName: 'Sam', lastName: 'Stranger' });
+    await assignUserToGroup('normaluser', group.id);
+    await assignUserToGroup('mate', group.id);
+    await assignUserToGroup('stranger', otherGroup.id);
+    await page.reload();
+
+    await page.getByRole('button', { name: 'Show Members' }).click();
+
+    await expect(page.getByText('M. Mate')).toBeVisible();
+    await expect(page.getByText('(you)')).toBeVisible();
+    await expect(page.getByText('S. Stranger')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Hide Members' }).click();
+    await expect(page.getByText('M. Mate')).toHaveCount(0);
+  });
+
   test('user with no subject enrolment sees the not-enrolled message', async ({ page }) => {
     await createUser({ username: 'nosubjectuser', email: 'nosubject@test.com', role: 'user' });
     // PublicRoute redirects authenticated users away from /login, so log out first
