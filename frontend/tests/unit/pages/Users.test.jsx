@@ -1019,7 +1019,7 @@ describe('Users page', () => {
       expect(roleSelect).toBeTruthy();
     });
 
-    it('assignment manager does not see role field but sees enabled field in edit modal', async () => {
+    it('assignment manager sees neither the role nor the enabled field in edit modal', async () => {
       useAuth.mockReturnValue({
         user: { id: 'u0000000-0000-0000-0000-000000000001', username: 'am1', role: 'assignment_manager' },
         isAdmin: false,
@@ -1032,7 +1032,7 @@ describe('Users page', () => {
 
       const modal = screen.getByText('Edit User').closest('div');
       expect(within(modal).queryByLabelText(/role/i)).not.toBeInTheDocument();
-      expect(within(modal).getByText('Enabled')).toBeInTheDocument();
+      expect(within(modal).queryByText('Enabled')).not.toBeInTheDocument();
     });
 
     it('shows error when edit fails', async () => {
@@ -1072,30 +1072,23 @@ describe('Users page', () => {
       });
     });
 
-    it('assignment manager can toggle enabled and it is included in payload', async () => {
-      useAuth.mockReturnValue({
-        user: { id: 'u0000000-0000-0000-0000-000000000099', username: 'am1', role: 'assignment_manager' },
-        isAdmin: false,
-        isAssignmentManager: true,
-      });
+    it('sends enabled when the edited account is an admin', async () => {
       const user = userEvent.setup();
       await setupRenderedPage();
-
       await user.click(screen.getByRole('button', { name: /edit user profile/i }));
-
-      const enabledCheckbox = screen.getByRole('checkbox', { name: /enabled/i });
-      await user.click(enabledCheckbox);
-
+      const modal = screen.getByText('Edit User').closest('div');
+      await user.selectOptions(within(modal).getByRole('combobox'), 'admin');
+      await user.click(screen.getByRole('checkbox', { name: /enabled/i }));
       api.put.mockResolvedValue({});
 
       await user.click(screen.getByRole('button', { name: /save/i }));
 
-      await waitFor(() => {
+      await waitFor(() =>
         expect(api.put).toHaveBeenCalledWith(
           expect.stringMatching(/\/users\//),
-          expect.objectContaining({ enabled: false })
-        );
-      });
+          expect.objectContaining({ role: 'admin', enabled: false })
+        )
+      );
     });
   });
 

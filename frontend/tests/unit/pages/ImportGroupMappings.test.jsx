@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import api from '@/utils/api';
 import ImportGroupMappings from '../../../src/pages/ImportGroupMappings.jsx';
 import { downloadCsv } from '../../../src/utils/csv.js';
+import { useAuth } from '../../../src/context/AuthContext.jsx';
 
 jest.mock('@/utils/api');
 jest.mock('../../../src/context/AuthContext.jsx', () => ({
@@ -159,6 +160,52 @@ describe('ImportGroupMappings page', () => {
       await renderPage('?subjectId=sub-1&assignmentId=asg-1');
       expect(screen.getByLabelText('Subject')).toHaveValue('sub-1');
       await waitFor(() => expect(screen.getByLabelText('Assignment')).toHaveValue('asg-1'));
+    });
+
+    it('keeps the wizard closed until the linked assignment is confirmed to be in the subject', async () => {
+      const respond = api.get.getMockImplementation();
+      let finishSubject;
+      api.get.mockImplementation((url) =>
+        /\/subjects\/sub-1$/.test(url)
+          ? new Promise((resolve) => {
+              finishSubject = () => resolve(respond(url));
+            })
+          : respond(url)
+      );
+      await renderPage('?subjectId=sub-1&assignmentId=asg-1');
+      expect(screen.queryByText('Upload CSV File')).not.toBeInTheDocument();
+
+      await act(async () => finishSubject());
+
+      expect(await screen.findByText('Upload CSV File')).toBeInTheDocument();
+    });
+
+    describe('for an assignment manager', () => {
+      beforeEach(() => {
+        useAuth.mockReturnValue({
+          isAdmin: false,
+          user: { role: 'assignment_manager', managedAssignments: [{ id: 'asg-1', subject_id: 'sub-1' }] },
+        });
+      });
+
+      afterEach(() => {
+        useAuth.mockReturnValue({ isAdmin: true, user: { role: 'admin' } });
+      });
+
+      it('offers only managed assignments and the subjects that contain them', async () => {
+        await renderPage('?subjectId=sub-1&assignmentId=asg-1');
+        expect(await screen.findByRole('option', { name: 'Assignment One' })).toBeInTheDocument();
+        expect(screen.getByLabelText('Assignment')).toHaveValue('asg-1');
+        expect(screen.queryByRole('option', { name: 'Assignment Two' })).not.toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'Subject One' })).toBeInTheDocument();
+        expect(screen.queryByRole('option', { name: 'Subject Two' })).not.toBeInTheDocument();
+      });
+
+      it('ignores a link to an assignment they do not manage', async () => {
+        await renderPage('?subjectId=sub-1&assignmentId=asg-2');
+        expect(screen.getByLabelText('Assignment')).toHaveValue('');
+        expect(screen.getByText(/select a subject and assignment to continue/i)).toBeInTheDocument();
+      });
     });
 
     it('gates the wizard until an assignment is chosen', async () => {

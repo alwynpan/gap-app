@@ -27,6 +27,12 @@ function isSessionExpiry(error) {
   if (error.response?.status !== 401) {
     return false;
   }
+  // A late 401 for an earlier login says nothing about the current one.
+  const currentToken = localStorage.getItem('token');
+  const requestAuth = error.config?.headers?.Authorization;
+  if (currentToken && requestAuth && requestAuth !== `Bearer ${currentToken}`) {
+    return false;
+  }
   const url = error.config?.url || '';
   return !EXPECTED_401_PATHS.some((pattern) => pattern.test(url));
 }

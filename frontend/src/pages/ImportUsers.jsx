@@ -1023,6 +1023,37 @@ export default function ImportUsers() {
                 </div>
               )}
 
+              {result.emailErrors?.length > 0 && (
+                <div className="mb-6">
+                  <h4 className="text-sm font-semibold text-gray-700 mb-2">
+                    Setup emails not sent ({result.emailErrors.length})
+                  </h4>
+                  <p className="text-sm text-gray-500 mb-2">
+                    These accounts were created. Send their setup emails again from the Users page.
+                  </p>
+                  <div className="rounded-lg border border-yellow-200 overflow-hidden">
+                    <table className="min-w-full text-sm">
+                      <thead className="bg-yellow-50">
+                        <tr>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-yellow-800">Row</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-yellow-800">Identifier</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-yellow-800">Reason</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-yellow-100">
+                        {result.emailErrors.map((e) => (
+                          <tr key={e.row}>
+                            <td className="px-3 py-2 text-gray-500">{e.row}</td>
+                            <td className="px-3 py-2 text-gray-700">{e.identifier}</td>
+                            <td className="px-3 py-2 text-yellow-800">{e.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               <div className="flex gap-3">
                 <button
                   onClick={resetAll}

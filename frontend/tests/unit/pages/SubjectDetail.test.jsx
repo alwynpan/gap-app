@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { Link, MemoryRouter, Routes, Route } from 'react-router-dom';
 import api from '@/utils/api';
 import SubjectDetail from '../../../src/pages/SubjectDetail.jsx';
 import { useAuth } from '../../../src/context/AuthContext.jsx';
@@ -19,13 +19,14 @@ jest.mock('../../../src/context/AuthContext.jsx', () => ({
 // Keep the page tests light: replace the members section with a probe div that
 // exposes the props it received.
 jest.mock('../../../src/components/SubjectMembersSection.jsx', () => {
-  const MockSubjectMembersSection = ({ subject, isAdmin, canManage }) => (
+  const MockSubjectMembersSection = ({ subject, isAdmin, canManage, managedAssignmentIds }) => (
     <div
       data-testid="subject-members-section"
       data-subject-id={subject?.id}
       data-subject-name={subject?.name}
       data-is-admin={String(isAdmin)}
       data-can-manage={String(canManage)}
+      data-managed-assignment-ids={managedAssignmentIds.join(',')}
     />
   );
   MockSubjectMembersSection.displayName = 'MockSubjectMembersSection';
@@ -134,6 +135,17 @@ describe('SubjectDetail page', () => {
       expect(screen.getByRole('button', { name: 'Delete Assignment' })).toBeInTheDocument();
     });
 
+    it('leaves Enter on a control inside a row to that control', async () => {
+      const user = userEvent.setup();
+      await setupPage();
+
+      screen.getByRole('button', { name: 'Delete Assignment' }).focus();
+      await user.keyboard('{Enter}');
+
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
     it('hides create and delete controls for non-admin assignment managers', async () => {
       useAuth.mockReturnValue({ isAdmin: false, isAssignmentManager: true });
       await setupPage();
@@ -141,6 +153,29 @@ describe('SubjectDetail page', () => {
       expect(screen.queryByRole('button', { name: /\+ create assignment/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Delete Assignment' })).not.toBeInTheDocument();
     });
+  });
+
+  it('shows nothing of the previous subject while the next one loads', async () => {
+    const user = userEvent.setup();
+    const otherId = '99999999-9999-4999-8999-999999999999';
+    api.get.mockImplementation((url) =>
+      url.endsWith(otherId)
+        ? new Promise(() => {})
+        : Promise.resolve({ data: { subject: makeSubject(), assignments: [makeAssignment()] } })
+    );
+    render(
+      <MemoryRouter initialEntries={[`/subjects/${SUBJECT_ID}`]}>
+        <Link to={`/subjects/${otherId}`}>Other subject</Link>
+        <Routes>
+          <Route path="/subjects/:subjectId" element={<SubjectDetail />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(await screen.findByText('Assignment 1')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Other subject' }));
+
+    expect(screen.queryByText('Assignment 1')).not.toBeInTheDocument();
   });
 
   // ── Members section ────────────────────────────────────────────────────
@@ -173,6 +208,7 @@ describe('SubjectDetail page', () => {
       expect(probe).toHaveAttribute('data-subject-id', SUBJECT_ID);
       expect(probe).toHaveAttribute('data-is-admin', 'false');
       expect(probe).toHaveAttribute('data-can-manage', 'true');
+      expect(probe.dataset.managedAssignmentIds.split(',')).toContain(ASSIGNMENT_ID);
     });
 
     it('hides the members section from an AM who manages no assignment in this subject', async () => {

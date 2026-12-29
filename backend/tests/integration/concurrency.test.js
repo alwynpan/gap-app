@@ -31,6 +31,7 @@ const UserGroup = require('../../src/models/UserGroup');
 const Assignment = require('../../src/models/Assignment');
 const Subject = require('../../src/models/Subject');
 const User = require('../../src/models/User');
+const PasswordResetToken = require('../../src/models/PasswordResetToken');
 
 let app;
 let subject;
@@ -223,39 +224,140 @@ describe('Concurrent group placement', () => {
   });
 });
 
-describe('Concurrent administrative deletion', () => {
+describe('Concurrent manager assignment', () => {
   jest.setTimeout(60000);
 
-  // The advisory lock must serialize the survivor count with the delete, or
-  // both transactions see one other admin surviving and both proceed.
-  it('never removes the last enabled admin when two deletions race', async () => {
-    const pool = getPool();
+  // Without the assignment lock both replacements delete first, then both
+  // insert, and the assignment ends with managers nobody asked for.
+  it('keeps only the last set when two replacements race', async () => {
+    const a = await createUser({ username: 'am_a', email: 'am_a@test.com', role: 'assignment_manager' });
+    const b = await createUser({ username: 'am_b', email: 'am_b@test.com', role: 'assignment_manager' });
+
+    const results = await raceOnLock(
+      'SELECT 1 FROM assignments WHERE id = $1 FOR UPDATE',
+      [assignment.id],
+      [() => Assignment.setManagers(assignment.id, [a.id]), () => Assignment.setManagers(assignment.id, [b.id])]
+    );
+
+    expect(results.every((r) => r.ok)).toBe(true);
+    const { rows } = await getPool().query('SELECT user_id FROM assignment_managers WHERE assignment_id = $1', [
+      assignment.id,
+    ]);
+    expect(rows).toEqual([{ user_id: b.id }]);
+  });
+
+  // A bulk delete that locks users in storage order holds the second manager
+  // while it waits for the first, and the replacement does the opposite.
+  it('does not deadlock when a replacement races a bulk deletion of the same managers', async () => {
+    // Stored in the opposite order to their ids, so the two orders differ.
+    const lowId = '00000000-0000-4000-8000-000000000001';
+    const highId = 'ffffffff-ffff-4fff-bfff-ffffffffffff';
+    const ids = [highId, lowId];
+    for (const id of ids) {
+      const name = `am_${id.slice(0, 4)}`;
+      const { id: generatedId } = await createUser({
+        username: name,
+        email: `${name}@test.com`,
+        role: 'assignment_manager',
+      });
+      await getPool().query('UPDATE users SET id = $1 WHERE id = $2', [id, generatedId]);
+    }
+
+    const results = await raceOnLock(
+      'SELECT 1 FROM users WHERE id = $1 FOR UPDATE',
+      [lowId],
+      [() => Assignment.setManagers(assignment.id, ids), () => User.deleteMany(ids)]
+    );
+
+    expect(results).toEqual([expect.objectContaining({ ok: true }), expect.objectContaining({ ok: true })]);
+    const { rows } = await getPool().query('SELECT 1 FROM users WHERE id = ANY($1)', [ids]);
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe('Concurrent password links', () => {
+  jest.setTimeout(60000);
+
+  let user;
+
+  beforeEach(async () => {
+    user = await createUser({ username: 'linkuser', email: 'linkuser@test.com', role: 'user' });
+  });
+
+  const raceOnUser = (contenders) => raceOnLock('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [user.id], contenders);
+
+  it('leaves one valid link when two are requested at once', async () => {
+    const results = await raceOnUser([
+      () => PasswordResetToken.create(user.id, 'reset', 1),
+      () => PasswordResetToken.create(user.id, 'reset', 1),
+    ]);
+
+    expect(results.every((r) => r.ok)).toBe(true);
+    const { rows } = await getPool().query('SELECT id FROM password_reset_tokens WHERE user_id = $1', [user.id]);
+    expect(rows).toEqual([{ id: results[1].value.id }]);
+  });
+
+  // Deletion holds the user when it cascades to the token. A redeem that
+  // locked the token before the user would deadlock here.
+  it('does not deadlock when a link is used while its account is deleted', async () => {
+    const { token } = await PasswordResetToken.create(user.id, 'reset', 1);
+
+    const [deletion, redemption] = await raceOnUser([
+      () => User.deleteMany([user.id]),
+      () => PasswordResetToken.redeem(token, 'new-hash'),
+    ]);
+
+    expect(deletion.ok).toBe(true);
+    expect(redemption).toEqual({ ok: true, value: null });
+  });
+});
+
+describe('Concurrent administrative changes', () => {
+  jest.setTimeout(60000);
+
+  let ids;
+  let userRoleId;
+
+  // The seeded admin is shared by every test file, so it must not be a target;
+  // disabling it leaves exactly two enabled admins.
+  beforeEach(async () => {
     const first = await createUser({ username: 'admin_a', email: 'admin_a@test.com', role: 'admin' });
     const second = await createUser({ username: 'admin_b', email: 'admin_b@test.com', role: 'admin' });
-    const ids = [first.id, second.id];
+    ids = [first.id, second.id];
+    const { rows } = await getPool().query(`SELECT id FROM roles WHERE name = 'user'`);
+    userRoleId = rows[0].id;
+    await getPool().query(`UPDATE users SET enabled = false WHERE username = 'admin'`);
+  });
 
-    // The seeded admin is shared by every test file, so it must not be a
-    // deletion target; disabling it leaves exactly two enabled admins.
-    await pool.query(`UPDATE users SET enabled = false WHERE username = 'admin'`);
-    try {
-      // Hold both admin rows, not the advisory lock: without the advisory lock
-      // each deletion counts the other admin as a survivor before it blocks.
-      const results = await raceOnLock(
-        'SELECT 1 FROM users WHERE id = ANY($1) FOR UPDATE',
-        [ids],
-        ids.map((id) => () => User.deleteMany([id]))
-      );
+  afterEach(async () => {
+    await getPool().query(`UPDATE users SET enabled = true WHERE username = 'admin'`);
+  });
 
-      expect(results.filter((r) => r.ok)).toHaveLength(1);
-      expect(results.find((r) => !r.ok).err.statusCode).toBe(400);
+  const remove = (id) => User.deleteMany([id]);
+  const disable = (id) => User.update(id, { enabled: false });
+  const demote = (id) => User.update(id, { roleId: userRoleId });
 
-      const { rows } = await pool.query(
-        `SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
-         WHERE r.name = 'admin' AND u.enabled = true`
-      );
-      expect(rows).toHaveLength(1);
-    } finally {
-      await pool.query(`UPDATE users SET enabled = true WHERE username = 'admin'`);
-    }
+  // Hold both admin rows, not the advisory lock: without the advisory lock each
+  // change counts the other admin as a survivor before it blocks.
+  it.each([
+    ['two deletions', remove, remove],
+    ['two disables', disable, disable],
+    ['two demotions', demote, demote],
+    ['a disable and a deletion', disable, remove],
+  ])('never removes the last enabled admin when %s race', async (_case, changeFirst, changeSecond) => {
+    const results = await raceOnLock(
+      'SELECT 1 FROM users WHERE id = ANY($1) FOR UPDATE',
+      [ids],
+      [() => changeFirst(ids[0]), () => changeSecond(ids[1])]
+    );
+
+    expect(results.map((r) => r.ok)).toEqual([true, false]);
+    expect(results[1].err.statusCode).toBe(400);
+
+    const { rows } = await getPool().query(
+      `SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
+       WHERE r.name = 'admin' AND u.enabled = true`
+    );
+    expect(rows).toEqual([{ id: ids[1] }]);
   });
 });

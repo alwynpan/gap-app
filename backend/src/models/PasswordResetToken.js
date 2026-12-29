@@ -3,7 +3,11 @@ const pool = require('../db/pool');
 
 class PasswordResetToken {
   /**
-   * Create a new token for a user.
+   * Create a new token for a user and invalidate all earlier ones.
+   *
+   * The user row is locked first, so concurrent requests cannot each delete
+   * before the other inserts and leave two valid links.
+   *
    * @param {string} userId
    * @param {'reset'|'setup'} tokenType
    * @param {number} expiresInHours
@@ -12,18 +16,26 @@ class PasswordResetToken {
     const token = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000);
-    const result = await pool.query(
-      `INSERT INTO password_reset_tokens (user_id, token, token_type, expires_at)
-       VALUES ($1, $2, $3, $4)
-       RETURNING *`,
-      [userId, tokenHash, tokenType, expiresAt]
-    );
-    const row = result.rows[0];
-    // Expose the raw token to callers (for email links); only the hash is persisted
-    if (row) {
-      row.token = token;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [userId]);
+      await client.query('DELETE FROM password_reset_tokens WHERE user_id = $1', [userId]);
+      const result = await client.query(
+        `INSERT INTO password_reset_tokens (user_id, token, token_type, expires_at)
+         VALUES ($1, $2, $3, $4)
+         RETURNING *`,
+        [userId, tokenHash, tokenType, expiresAt]
+      );
+      await client.query('COMMIT');
+      // Expose the raw token to callers (for email links); only the hash is persisted
+      return { ...result.rows[0], token };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
     }
-    return row;
   }
 
   /** Find a token record and include basic user fields for email sending. */
@@ -51,7 +63,8 @@ class PasswordResetToken {
    * requests presenting the same token exactly one updates a row — a read-then-
    * mark sequence lets both through and the later password silently wins.
    * Sharing the transaction also means a failed password write does not burn
-   * the token.
+   * the token. The user row is locked before the token, the order a user
+   * deletion takes, so the two cannot deadlock.
    *
    * @param {string} token Raw token from the email link.
    * @param {string} passwordHash Pre-computed hash (hashing must not hold the transaction open).
@@ -63,6 +76,13 @@ class PasswordResetToken {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+
+      await client.query(
+        `SELECT 1 FROM users
+         WHERE id = (SELECT user_id FROM password_reset_tokens WHERE token = $1)
+         FOR NO KEY UPDATE`,
+        [tokenHash]
+      );
 
       const consumed = await client.query(
         `UPDATE password_reset_tokens
@@ -94,11 +114,6 @@ class PasswordResetToken {
     } finally {
       client.release();
     }
-  }
-
-  /** Remove all existing tokens for a user before creating a new one (ensures only one active token at a time). */
-  static async deleteStaleForUser(userId) {
-    await pool.query('DELETE FROM password_reset_tokens WHERE user_id = $1', [userId]);
   }
 
   /** Delete all expired or used tokens from the database. Returns the count of deleted rows. */

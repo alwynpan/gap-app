@@ -236,8 +236,8 @@ function Users() {
         }
       }
 
-      // Admins and assignment managers can enable/disable users
-      if ((isAdmin || isAssignmentManager) && editingUser.roleName !== 'admin') {
+      // Only admins can enable or disable accounts; the built-in admin always stays enabled
+      if (isAdmin && editingUser.username !== 'admin') {
         payload.enabled = body.enabled;
       }
 
@@ -1119,9 +1119,7 @@ function Users() {
                 </select>
               </div>
             )}
-            {/* Show Enabled checkbox for admins and assignment managers editing non-built-in-admin users */}
-            {((isAdmin && editingUser.username !== 'admin') ||
-              (isAssignmentManager && editingUser.roleName !== 'admin')) && (
+            {isAdmin && editingUser.username !== 'admin' && (
               <div className="mb-4">
                 <label className="flex items-center space-x-2">
                   <input

@@ -66,6 +66,15 @@ describe('CascadingAssignmentSelect', () => {
     expect(screen.getByLabelText('Group')).toBeDisabled();
   });
 
+  it('offers only the allowed assignments', async () => {
+    renderSelect({
+      value: { ...emptyValue, subjectId: subjects[0].id },
+      allowedAssignmentIds: [assignments[1].id],
+    });
+    expect(await screen.findByRole('option', { name: 'Assignment 2' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Assignment 1' })).not.toBeInTheDocument();
+  });
+
   it('hides the group select when showGroup is false', () => {
     renderSelect({ showGroup: false });
     expect(screen.queryByLabelText('Group')).not.toBeInTheDocument();
@@ -196,6 +205,40 @@ describe('CascadingAssignmentSelect', () => {
       expect(screen.getByRole('option', { name: 'Assignment 1' })).toBeInTheDocument();
     });
     expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers no options of the previous parent while the next list loads', async () => {
+    const value = { subjectId: subjects[0].id, assignmentId: assignments[0].id, groupId: '' };
+    const { rerender } = renderSelect({ value });
+    expect(await screen.findByRole('option', { name: 'Assignment 1' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Group 2' })).toBeInTheDocument();
+    api.get.mockImplementation(() => new Promise(() => {}));
+    const show = (next) => rerender(<CascadingAssignmentSelect subjects={subjects} value={next} onChange={() => {}} />);
+
+    show({ ...value, assignmentId: assignments[1].id });
+    expect(screen.queryByRole('option', { name: 'Group 2' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Group')).toBeDisabled();
+
+    show({ ...emptyValue, subjectId: subjects[1].id });
+    expect(screen.queryByRole('option', { name: 'Assignment 1' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Assignment')).toBeDisabled();
+  });
+
+  it.each([
+    [
+      'selects an offered assignment',
+      assignments[1].id,
+      [[expect.objectContaining({ assignmentId: assignments[1].id })]],
+    ],
+    ['ignores an assignment of another subject', 'elsewhere', []],
+  ])('given a preselected id, %s once the list has loaded', async (_case, preselectedAssignmentId, expectedCalls) => {
+    const onChange = jest.fn();
+    renderSelect({ value: { ...emptyValue, subjectId: subjects[0].id }, onChange, preselectedAssignmentId });
+    expect(onChange).not.toHaveBeenCalled();
+
+    expect(await screen.findByRole('option', { name: 'Assignment 1' })).toBeInTheDocument();
+
+    expect(onChange.mock.calls).toEqual(expectedCalls);
   });
 
   it('uses custom labels when provided', () => {

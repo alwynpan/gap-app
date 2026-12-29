@@ -14,37 +14,46 @@ describe('PasswordResetToken Model', () => {
   });
 
   describe('create', () => {
-    it('stores a SHA-256 hash and returns the raw token on the row', async () => {
-      const mockRow = {
-        id: 't0000000-0000-0000-0000-000000000001',
-        user_id: 'u0000000-0000-0000-0000-000000000001',
-        token: 'will-be-overwritten',
-        token_type: 'reset',
-        expires_at: new Date(),
-        used: false,
+    const USER_ID = 'u0000000-0000-0000-0000-000000000001';
+    let mockClient;
+
+    beforeEach(() => {
+      mockClient = {
+        query: jest.fn((sql) =>
+          Promise.resolve({ rows: String(sql).includes('INSERT INTO') ? [{ id: 't1', token: 'stored-hash' }] : [] })
+        ),
+        release: jest.fn(),
       };
-      pool.query.mockResolvedValue({ rows: [mockRow] });
+      pool.connect.mockResolvedValue(mockClient);
+    });
 
-      const result = await PasswordResetToken.create('u0000000-0000-0000-0000-000000000001', 'reset', 1);
+    const callWith = (text) => mockClient.query.mock.calls.find(([sql]) => sql.includes(text));
 
-      // The hash (not the raw token) must be persisted
-      const storedToken = pool.query.mock.calls[0][1][1];
-      expect(storedToken).toHaveLength(64); // SHA-256 hex
-      // The raw token returned to callers must differ from the stored hash
+    it('stores a SHA-256 hash and returns the raw token on the row', async () => {
+      const result = await PasswordResetToken.create(USER_ID, 'reset', 1);
+
+      const storedToken = callWith('INSERT INTO')[1][1];
       expect(result.token).toHaveLength(64);
       expect(result.token).not.toEqual(storedToken);
+      expect(storedToken).toBe(crypto.createHash('sha256').update(result.token).digest('hex'));
+      expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
+      expect(mockClient.release).toHaveBeenCalled();
     });
 
     it('uses default tokenType and expiresInHours', async () => {
-      const mockRow = { id: 't1', token: 'abc', token_type: 'reset' };
-      pool.query.mockResolvedValue({ rows: [mockRow] });
+      await PasswordResetToken.create(USER_ID);
 
-      await PasswordResetToken.create('u0000000-0000-0000-0000-000000000001');
+      expect(callWith('INSERT INTO')[1]).toEqual([USER_ID, expect.any(String), 'reset', expect.any(Date)]);
+    });
 
-      expect(pool.query).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.arrayContaining(['u0000000-0000-0000-0000-000000000001', expect.any(String), 'reset', expect.any(Date)])
+    it('rolls back so a failed insert keeps the earlier link valid', async () => {
+      mockClient.query.mockImplementation((sql) =>
+        sql.includes('INSERT INTO') ? Promise.reject(new Error('insert failed')) : Promise.resolve({ rows: [] })
       );
+
+      await expect(PasswordResetToken.create(USER_ID)).rejects.toThrow('insert failed');
+      expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
+      expect(mockClient.release).toHaveBeenCalled();
     });
   });
 
@@ -91,18 +100,6 @@ describe('PasswordResetToken Model', () => {
     });
   });
 
-  describe('deleteStaleForUser', () => {
-    it('deletes all existing tokens for a user', async () => {
-      pool.query.mockResolvedValue({});
-
-      await PasswordResetToken.deleteStaleForUser('u0000000-0000-0000-0000-000000000001');
-
-      expect(pool.query).toHaveBeenCalledWith(
-        expect.stringContaining('DELETE FROM password_reset_tokens WHERE user_id = $1'),
-        ['u0000000-0000-0000-0000-000000000001']
-      );
-    });
-  });
   describe('redeem', () => {
     const RAW_TOKEN = 'raw-token-value';
     const HASHED = crypto.createHash('sha256').update(RAW_TOKEN).digest('hex');
@@ -116,6 +113,7 @@ describe('PasswordResetToken Model', () => {
     it('consumes the token and sets the password in one transaction', async () => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // user row lock
         .mockResolvedValueOnce({ rows: [{ id: 't1', user_id: 'u1', token_type: 'reset' }] })
         .mockResolvedValueOnce({}) // UPDATE users
         .mockResolvedValueOnce({}); // COMMIT
@@ -124,7 +122,7 @@ describe('PasswordResetToken Model', () => {
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
       // Validity lives in the UPDATE predicate so two racing requests cannot both win.
-      const [consumeSql, consumeParams] = mockClient.query.mock.calls[1];
+      const [consumeSql, consumeParams] = mockClient.query.mock.calls[2];
       expect(consumeSql).toContain('UPDATE password_reset_tokens');
       expect(consumeSql).toContain('used = false');
       expect(consumeSql).toContain('expires_at > NOW()');
@@ -135,32 +133,35 @@ describe('PasswordResetToken Model', () => {
 
     it('activates the account for a setup token', async () => {
       mockClient.query
-        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // user row lock
         .mockResolvedValueOnce({ rows: [{ id: 't1', user_id: 'u1', token_type: 'setup' }] })
         .mockResolvedValueOnce({})
         .mockResolvedValueOnce({});
 
       const result = await PasswordResetToken.redeem(RAW_TOKEN, 'hash');
 
-      expect(mockClient.query.mock.calls[2][0]).toContain("status = 'active'");
+      expect(mockClient.query.mock.calls[3][0]).toContain("status = 'active'");
       expect(result.tokenType).toBe('setup');
     });
 
     it('does not activate the account for a reset token', async () => {
       mockClient.query
-        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // user row lock
         .mockResolvedValueOnce({ rows: [{ id: 't1', user_id: 'u1', token_type: 'reset' }] })
         .mockResolvedValueOnce({})
         .mockResolvedValueOnce({});
 
       await PasswordResetToken.redeem(RAW_TOKEN, 'hash');
 
-      expect(mockClient.query.mock.calls[2][0]).not.toContain('status');
+      expect(mockClient.query.mock.calls[3][0]).not.toContain('status');
     });
 
     it('returns null and writes no password when the token is unusable', async () => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // user row lock
         .mockResolvedValueOnce({ rows: [] }) // nothing consumed
         .mockResolvedValueOnce({}); // COMMIT
 
@@ -170,7 +171,8 @@ describe('PasswordResetToken Model', () => {
 
     it('rolls back so a failed password write does not burn the token', async () => {
       mockClient.query
-        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // user row lock
         .mockResolvedValueOnce({ rows: [{ id: 't1', user_id: 'u1', token_type: 'reset' }] })
         .mockRejectedValueOnce(new Error('write failed'))
         .mockResolvedValueOnce({}); // ROLLBACK

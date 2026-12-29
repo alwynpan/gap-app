@@ -387,6 +387,29 @@ describe('Dashboard page', () => {
       expect(screen.queryByText('A. Smith')).not.toBeInTheDocument();
     });
 
+    it('reports a failed member load and loads the list on retry', async () => {
+      mockAuth({ user: memberUser });
+      mockApi({ subjects: subjectFixture });
+      const succeed = api.get.getMockImplementation();
+      let failures = 1;
+      api.get.mockImplementation((url) => {
+        if (/\/groups\/g-1$/.test(url) && failures > 0) {
+          failures -= 1;
+          return Promise.reject(new Error('network'));
+        }
+        return succeed(url);
+      });
+      renderDashboard();
+
+      await userEvent.click(await screen.findByRole('button', { name: /show members/i }));
+      expect(await screen.findByText(/failed to load members/i)).toBeInTheDocument();
+      expect(screen.queryByText('No members yet')).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: /try again/i }));
+      expect(await screen.findByText('No members yet')).toBeInTheDocument();
+      expect(screen.queryByText(/failed to load members/i)).not.toBeInTheDocument();
+    });
+
     it('hides the leave button and shows lock banner when the assignment is locked', async () => {
       mockAuth({ user: memberUser });
       mockApi({ locked: true, subjects: subjectFixture });

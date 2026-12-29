@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import api, { registerSessionExpiryHandler } from '@/utils/api';
 import { API_BASE } from '../config.js';
 
@@ -16,8 +16,13 @@ export function AuthProvider({ children }) {
   const [registrationConfigLoading, setRegistrationConfigLoading] = useState(true);
   const [currentSubjectId, setCurrentSubjectId] = useState(() => sessionStorage.getItem(CURRENT_SUBJECT_KEY));
 
+  // Changes on every login and logout. A response is applied only if the session
+  // that requested it is still the current one.
+  const sessionRef = useRef(0);
+
   // Drop all auth state. Used by logout and by the session-expiry interceptor.
   const clearAuthState = useCallback(() => {
+    sessionRef.current += 1;
     localStorage.removeItem('token');
     sessionStorage.removeItem(CURRENT_SUBJECT_KEY);
     setToken(null);
@@ -46,12 +51,17 @@ export function AuthProvider({ children }) {
         return;
       }
 
+      const session = sessionRef.current;
       try {
         const response = await api.get(`${API_BASE}/auth/me`);
-        setUser(response.data.user);
+        if (session === sessionRef.current) {
+          setUser(response.data.user);
+        }
       } catch (_error) {
         // Token invalid, clear it
-        clearAuthState();
+        if (session === sessionRef.current) {
+          clearAuthState();
+        }
       } finally {
         setLoading(false);
       }
@@ -97,6 +107,7 @@ export function AuthProvider({ children }) {
       });
 
       const { token: newToken, user: userData } = response.data;
+      sessionRef.current += 1;
       localStorage.setItem('token', newToken);
       setToken(newToken);
       setUser(userData);
@@ -122,7 +133,11 @@ export function AuthProvider({ children }) {
         studentId,
       });
 
-      return { success: true, message: response.data.message };
+      return {
+        success: true,
+        message: response.data.message,
+        setupEmailSent: response.data.setupEmailSent === true,
+      };
     } catch (error) {
       return {
         success: false,
@@ -133,23 +148,31 @@ export function AuthProvider({ children }) {
   };
 
   const logout = async () => {
+    const session = sessionRef.current;
     try {
       await api.post(`${API_BASE}/auth/logout`);
     } catch (_error) {
       // Ignore errors on logout
     } finally {
       // Also clears the remembered subject so it can't leak to the next user in this tab
-      clearAuthState();
+      if (session === sessionRef.current) {
+        clearAuthState();
+      }
     }
   };
 
   const refreshUser = async () => {
+    const session = sessionRef.current;
     try {
       const response = await api.get(`${API_BASE}/auth/me`);
-      setUser(response.data.user);
+      if (session === sessionRef.current) {
+        setUser(response.data.user);
+      }
     } catch (_error) {
       // If refresh fails, clear auth state
-      clearAuthState();
+      if (session === sessionRef.current) {
+        clearAuthState();
+      }
     }
   };
 

@@ -690,11 +690,16 @@ describe('User Model', () => {
         enabled: false,
       };
 
-      pool.query.mockResolvedValue({ rows: [mockUpdatedUser] });
+      const mockClient = {
+        query: jest.fn((sql) => Promise.resolve({ rows: sql.includes('COUNT(') ? [{ n: 1 }] : [mockUpdatedUser] })),
+        release: jest.fn(),
+      };
+      pool.connect.mockResolvedValue(mockClient);
 
       const result = await User.update('u0000000-0000-0000-0000-000000000001', updates);
 
-      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE users'), [
+      expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
+      expect(mockClient.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE users'), [
         'updateduser',
         'updated@test.com',
         'S456',
@@ -804,11 +809,12 @@ describe('User Model', () => {
       pool.connect.mockResolvedValue(mockClient);
     });
 
-    /** Queue the transaction steps: BEGIN, advisory lock, survivor count, DELETE, COMMIT. */
+    /** Queue the transaction steps: BEGIN, advisory lock, user locks, survivor count, DELETE, COMMIT. */
     const mockTransaction = ({ survivors, rows = [], rowCount = rows.length }) => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
         .mockResolvedValueOnce({}) // pg_advisory_xact_lock
+        .mockResolvedValueOnce({}) // lock the target users
         .mockResolvedValueOnce({ rows: [{ n: survivors }] }) // remaining enabled admins
         .mockResolvedValueOnce({ rows, rowCount }) // DELETE ... RETURNING
         .mockResolvedValueOnce({}); // COMMIT
@@ -825,7 +831,7 @@ describe('User Model', () => {
       const result = await User.delete('u0000000-0000-0000-0000-000000000001');
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
-      expect(mockClient.query).toHaveBeenNthCalledWith(4, 'DELETE FROM users WHERE id = ANY($1) RETURNING *', [
+      expect(mockClient.query).toHaveBeenNthCalledWith(5, 'DELETE FROM users WHERE id = ANY($1) RETURNING *', [
         ['u0000000-0000-0000-0000-000000000001'],
       ]);
       expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
@@ -987,6 +993,7 @@ describe('User Model', () => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
         .mockResolvedValueOnce({}) // advisory lock
+        .mockResolvedValueOnce({}) // lock the target users
         .mockResolvedValueOnce({ rows: [{ n: survivors }] }) // remaining enabled admins
         .mockResolvedValueOnce({ rows: [], rowCount }) // DELETE ... RETURNING
         .mockResolvedValueOnce({}); // COMMIT
@@ -997,7 +1004,7 @@ describe('User Model', () => {
 
       const result = await User.bulkDelete(['id1', 'id2']);
 
-      expect(mockClient.query).toHaveBeenNthCalledWith(4, expect.stringContaining('DELETE FROM users'), [
+      expect(mockClient.query).toHaveBeenNthCalledWith(5, expect.stringContaining('DELETE FROM users'), [
         ['id1', 'id2'],
       ]);
       expect(result).toBe(2);

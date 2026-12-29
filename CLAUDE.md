@@ -91,7 +91,7 @@ pnpm --filter gap-frontend lint:fix     # Auto-fix frontend lint issues
 - Source code is volume-mounted for live reloading
 - Production Dockerfiles use `pnpm deploy --prod` to create standalone images without pnpm
 
-### Frontend (React 18 + Vite, ESM)
+### Frontend (React 19 + Vite, ESM)
 
 - `frontend/src/context/AuthContext.jsx` — Global auth state (JWT token, user info, login/logout)
 - `frontend/src/components/ProtectedRoute.jsx` — Route guard that checks auth and role
@@ -146,10 +146,14 @@ Identity is case-insensitive for both username (migration 012) and email (migrat
 and lowercasing at the Zod boundary. Migration 016 adds the same for subject/assignment/group names, which the models
 already compared case-insensitively.
 
+Login gives one general message (`LOGIN_FAILED_MESSAGE`) for every username/password mismatch, whatever the account
+state. "Account is disabled" is shown only after the correct password; a pending account has no password, so it always
+gets the generic answer.
+
 Deleting subjects/assignments uses two-step typed confirmation in the UI; cascades assignments → groups → memberships,
-never user accounts. The built-in `admin` account cannot be disabled, demoted, or deleted, and `User.deleteMany` refuses
-under an advisory lock to remove the last enabled admin. Migration 013 destructively drops legacy flat groups and
-`users.group_id` (user accounts preserved).
+never user accounts. The built-in `admin` account cannot be disabled, demoted, or deleted. `User.deleteMany` and
+`User.update` share an advisory lock and refuse to delete, disable or demote the last enabled admin. Migration 013
+destructively drops legacy flat groups and `users.group_id` (user accounts preserved).
 
 ### Testing Setup
 

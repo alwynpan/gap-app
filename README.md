@@ -55,7 +55,7 @@ be placed in a group of a subject they are enrolled in — enforced for all call
 
 ### Frontend
 
-- **Framework:** React 18
+- **Framework:** React 19
 - **Build Tool:** Vite
 - **Styling:** Tailwind CSS
 - **Routing:** React Router v6
@@ -101,7 +101,7 @@ SMTP_FROM=no-reply@example.com
 APP_URL=http://localhost:3000
 ```
 
-If you skip this step, `docker compose up` will fail — both because `docker-compose.dev.yaml` references `.env` via
+If you skip this step, the start command below will fail — both because `docker-compose.dev.yaml` references `.env` via
 `env_file` and because the three secrets above are required with no default.
 
 The dev stack publishes Postgres and both servers on `127.0.0.1` only, so a shared or remotely reachable machine does
@@ -110,7 +110,7 @@ not expose them to the network.
 ### 3. Start all services
 
 ```bash
-docker compose up -d
+docker compose -f docker-compose.dev.yaml up -d
 ```
 
 Migrations run automatically on backend startup (Docker stacks only). The first run seeds the `admin` account.
@@ -132,10 +132,10 @@ Migrations run automatically on backend startup (Docker stacks only). The first 
 ### Useful dev commands
 
 ```bash
-docker compose logs -f backend     # Watch backend logs
-docker compose logs -f frontend    # Watch frontend logs
-docker compose down                # Stop all services
-docker compose down -v             # Stop and wipe database
+docker compose -f docker-compose.dev.yaml logs -f backend     # Watch backend logs
+docker compose -f docker-compose.dev.yaml logs -f frontend    # Watch frontend logs
+docker compose -f docker-compose.dev.yaml down                # Stop all services
+docker compose -f docker-compose.dev.yaml down -v             # Stop and wipe database
 ```
 
 ### Manual setup (without Docker)
@@ -416,6 +416,9 @@ gap-app/
 
 ### Database connection issues
 
+These commands are for production, from `deployment/docker/`. For the dev stack, add `-f docker-compose.dev.yaml` after
+`docker compose` and run them from the repository root.
+
 ```bash
 docker compose ps postgres
 docker compose logs postgres
@@ -438,7 +441,7 @@ success. The email body carries a one-time token, so it is only logged when you 
 `LOG_EMAIL_BODIES=true` (ignored in production):
 
 ```bash
-docker compose logs backend | grep "http"
+docker compose -f docker-compose.dev.yaml logs backend | grep "http"
 ```
 
 ## Further Reading

@@ -104,9 +104,12 @@ Rate limit: 3 req/min (production), 500 req/min (development).
 ```json
 {
   "message": "User registered successfully",
+  "setupEmailSent": true,
   "user": { "id": "uuid", "username": "jsmith", "email": "jsmith@example.com", "studentId": "S12345" }
 }
 ```
+
+`setupEmailSent` is `false` when the account was created but the setup email was not sent.
 
 ---
 
@@ -151,9 +154,13 @@ subject in their own session.
 
 **Errors**
 
-| Code | Reason                                                                          |
-| ---- | ------------------------------------------------------------------------------- |
-| 401  | Invalid credentials / account disabled / account pending (password not yet set) |
+| Code | Reason                                                               |
+| ---- | -------------------------------------------------------------------- |
+| 401  | General login failure, or `Account is disabled` (see the note below) |
+
+If the username and password do not match, the response is always "Invalid credentials, or your account is disabled or
+not yet activated. If you registered recently, please check your email for the account setup link." It does not show
+which cause applies, or whether the account exists. `Account is disabled` is returned only when the password is correct.
 
 ---
 
@@ -742,7 +749,8 @@ enrolments, each entry tagged with `membership_enabled`:
 
 ### `GET /api/users/:id`
 
-Get a single user by ID, enriched with `subjects` and `memberships`.
+Get a single user by ID, enriched with `subjects` and `memberships`. For an assignment manager who views another user,
+both lists contain only entries in subjects they manage.
 
 | Access | Auth — own profile; admin any user; assignment manager only a user inside a subject they manage |
 | ------ | ----------------------------------------------------------------------------------------------- |
@@ -813,6 +821,8 @@ response includes a `warning` field:
 { "message": "User created successfully", "user": { ... }, "warning": "User created but group placement failed: ..." }
 ```
 
+The `warning` field also tells you when the setup email was not sent. If both problems occur, it contains both messages.
+
 **Errors**
 
 | Code | Reason                                                                    |
@@ -829,8 +839,8 @@ response includes a `warning` field:
 Update a user's profile, role, or enabled status. Group placement is **not** part of this endpoint — use
 `PUT /api/users/:id/group`.
 
-| Access | Admin can edit any user; AMs can edit non-admin users in subjects they manage; users can edit their own profile |
-| ------ | --------------------------------------------------------------------------------------------------------------- |
+| Access | Admin can edit any user; AMs can edit users with the `user` role in subjects they manage; users can edit their own profile |
+| ------ | -------------------------------------------------------------------------------------------------------------------------- |
 
 **Request body** (all fields optional)
 
@@ -852,8 +862,9 @@ Update a user's profile, role, or enabled status. Group placement is **not** par
 - `enabled` can only be changed by Admin — anyone else sending `enabled` receives `403`
 - AMs may only edit users enrolled (in any enabled state) in a subject containing an assignment they manage — `403`
   otherwise; an AM editing their own profile is exempt from this check
-- AMs cannot edit admin users
+- AMs cannot edit admins or other assignment managers
 - The built-in `admin` account cannot be disabled or have its role changed
+- The last enabled admin cannot be disabled or have its role changed (`400`)
 
 **Response `200`**
 
@@ -1000,8 +1011,11 @@ created or overwritten user is enrolled in the target subject.
 **Response `200`**
 
 ```json
-{ "imported": 5, "skipped": 1, "errors": [] }
+{ "imported": 5, "skipped": 1, "errors": [], "emailErrors": [] }
 ```
+
+`emailErrors` lists the users that were imported but whose setup email was not sent. Each entry has `row`, `identifier`
+and `reason`. The list is empty when `sendSetupEmail` is `false`.
 
 **Errors**
 
@@ -1215,7 +1229,7 @@ Join a group as the currently authenticated user (for the group's assignment).
 - The group must be enabled and not full
 - The caller must be a member of the group's parent subject
 - The caller must not already be in a group for the same assignment
-- Group join must not be locked (the lock does not apply to Admins or AMs)
+- Group join must not be locked (the lock does not apply to Admins or to a manager of that assignment)
 
 **Response `200`**
 
@@ -1245,7 +1259,7 @@ Leave a group as the currently authenticated user.
 
 - The caller's account must be enabled
 - The caller must be a member of the specified group
-- Group join must not be locked (the lock does not apply to Admins or AMs)
+- Group join must not be locked (the lock does not apply to Admins or to a manager of that assignment)
 
 **Response `200`**
 

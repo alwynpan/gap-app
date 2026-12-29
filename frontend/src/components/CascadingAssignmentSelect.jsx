@@ -5,15 +5,31 @@ import { API_BASE } from '../config.js';
 const SELECT_CLASS =
   'w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-50 disabled:text-gray-500';
 
+const emptyList = { parentId: '', items: [] };
+
 /**
  * Cascading Subject -> Assignment -> Group selects.
  * Fetches assignments for the selected subject and groups for the selected
  * assignment, caching responses per id so re-selecting doesn't refetch.
+ * `allowedAssignmentIds` limits the assignments offered; null offers all of them.
+ * `preselectedAssignmentId` is selected once the first list loads, if it is offered.
  */
-function CascadingAssignmentSelect({ subjects, value, onChange, showGroup = true, disabled = false, labels = {} }) {
-  const [assignments, setAssignments] = useState([]);
-  const [groups, setGroups] = useState([]);
+function CascadingAssignmentSelect({
+  subjects,
+  value,
+  onChange,
+  showGroup = true,
+  disabled = false,
+  labels = {},
+  allowedAssignmentIds = null,
+  preselectedAssignmentId = '',
+}) {
+  // Each list is stored with the parent it was loaded for, so options of a
+  // previous parent are never offered while the next list loads.
+  const [assignmentList, setAssignmentList] = useState(emptyList);
+  const [groupList, setGroupList] = useState(emptyList);
   const [error, setError] = useState('');
+  const preselectedRef = useRef(preselectedAssignmentId);
   const assignmentsCacheRef = useRef(new Map());
   const groupsCacheRef = useRef(new Map());
   const idPrefix = useId();
@@ -24,12 +40,11 @@ function CascadingAssignmentSelect({ subjects, value, onChange, showGroup = true
 
   useEffect(() => {
     if (!value.subjectId) {
-      setAssignments([]);
       return undefined;
     }
     const cached = assignmentsCacheRef.current.get(value.subjectId);
     if (cached) {
-      setAssignments(cached);
+      setAssignmentList({ parentId: value.subjectId, items: cached });
       return undefined;
     }
     let cancelled = false;
@@ -40,12 +55,12 @@ function CascadingAssignmentSelect({ subjects, value, onChange, showGroup = true
         const fetched = res.data.assignments || [];
         assignmentsCacheRef.current.set(value.subjectId, fetched);
         if (!cancelled) {
-          setAssignments(fetched);
+          setAssignmentList({ parentId: value.subjectId, items: fetched });
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setAssignments([]);
+          setAssignmentList({ parentId: value.subjectId, items: [] });
           setError('Failed to load options');
         }
       });
@@ -56,12 +71,11 @@ function CascadingAssignmentSelect({ subjects, value, onChange, showGroup = true
 
   useEffect(() => {
     if (!value.assignmentId || !showGroup) {
-      setGroups([]);
       return undefined;
     }
     const cached = groupsCacheRef.current.get(value.assignmentId);
     if (cached) {
-      setGroups(cached);
+      setGroupList({ parentId: value.assignmentId, items: cached });
       return undefined;
     }
     let cancelled = false;
@@ -72,12 +86,12 @@ function CascadingAssignmentSelect({ subjects, value, onChange, showGroup = true
         const fetched = res.data.groups || [];
         groupsCacheRef.current.set(value.assignmentId, fetched);
         if (!cancelled) {
-          setGroups(fetched);
+          setGroupList({ parentId: value.assignmentId, items: fetched });
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setGroups([]);
+          setGroupList({ parentId: value.assignmentId, items: [] });
           setError('Failed to load options');
         }
       });
@@ -85,6 +99,26 @@ function CascadingAssignmentSelect({ subjects, value, onChange, showGroup = true
       cancelled = true;
     };
   }, [value.assignmentId, showGroup]);
+
+  const assignmentsReady = Boolean(value.subjectId) && assignmentList.parentId === value.subjectId;
+  const groupsReady = Boolean(value.assignmentId) && groupList.parentId === value.assignmentId;
+  const assignments = assignmentsReady
+    ? assignmentList.items.filter((a) => !allowedAssignmentIds || allowedAssignmentIds.includes(a.id))
+    : [];
+  const groups = groupsReady ? groupList.items : [];
+
+  // Report the preselected assignment only once it is known to be an offered
+  // option, so the parent never acts on an unchecked id.
+  useEffect(() => {
+    const preselectedId = preselectedRef.current;
+    if (!assignmentsReady || !preselectedId) {
+      return;
+    }
+    preselectedRef.current = '';
+    if (!value.assignmentId && assignments.some((a) => a.id === preselectedId)) {
+      onChange({ ...value, assignmentId: preselectedId, groupId: '' });
+    }
+  });
 
   const groupOptionLabel = (group) =>
     group.max_members ? `${group.name} (${group.member_count}/${group.max_members})` : group.name;
@@ -118,7 +152,7 @@ function CascadingAssignmentSelect({ subjects, value, onChange, showGroup = true
           id={`${idPrefix}-assignment`}
           value={value.assignmentId}
           onChange={(e) => onChange({ ...value, assignmentId: e.target.value, groupId: '' })}
-          disabled={disabled || !value.subjectId}
+          disabled={disabled || !assignmentsReady}
           className={SELECT_CLASS}
         >
           <option value="">Select assignment</option>
@@ -138,7 +172,7 @@ function CascadingAssignmentSelect({ subjects, value, onChange, showGroup = true
             id={`${idPrefix}-group`}
             value={value.groupId}
             onChange={(e) => onChange({ ...value, groupId: e.target.value })}
-            disabled={disabled || !value.assignmentId}
+            disabled={disabled || !groupsReady}
             className={SELECT_CLASS}
           >
             <option value="">Select group</option>

@@ -25,6 +25,16 @@ async function buildServer({ logger: disableLogger } = {}) {
 
   const fastify = Fastify({ logger: false });
 
+  // Fastify's default handler echoes the error message, which for a database
+  // fault contains internal host names. Client errors (4xx) keep their message.
+  fastify.setErrorHandler((error, request, reply) => {
+    if (error.statusCode && error.statusCode < 500) {
+      return reply.code(error.statusCode).send(error);
+    }
+    logger.error('Unhandled request error', { method: request.method, err: error.message, code: error.code });
+    return reply.code(500).send({ error: 'Internal Server Error' });
+  });
+
   // Register security plugins
   await fastify.register(helmet, {
     contentSecurityPolicy: false, // Disable for API
@@ -100,8 +110,7 @@ async function buildServer({ logger: disableLogger } = {}) {
 
     // A pool timeout or other database fault is NOT an authentication failure:
     // answering 401 would make the client discard a valid session over a
-    // transient blip. Answer 500 — but generically, since Fastify's default
-    // handler would otherwise echo the database error message to the caller.
+    // transient blip.
     let principal;
     try {
       principal = await User.findById(decoded.id);

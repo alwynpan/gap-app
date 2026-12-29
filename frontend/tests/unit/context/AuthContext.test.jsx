@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import api from '@/utils/api';
 import { AuthProvider, useAuth } from '../../../src/context/AuthContext.jsx';
@@ -91,6 +91,59 @@ describe('AuthContext', () => {
     jest.clearAllMocks();
     // Provide a default mock for the /auth/config fetch that fires on mount
     api.get.mockResolvedValue({ data: { registrationEnabled: false } });
+  });
+
+  describe('when /auth/me answers after the session changed', () => {
+    let settleMe;
+
+    const renderWithPendingRefresh = async () => {
+      localStorage.setItem('token', 'old-token');
+      let meCalls = 0;
+      api.get.mockImplementation((url) => {
+        if (!url.endsWith('/auth/me')) {
+          return Promise.resolve({ data: { registrationEnabled: false } });
+        }
+        meCalls += 1;
+        if (meCalls === 2) {
+          return new Promise((resolve, reject) => {
+            settleMe = { resolve, reject };
+          });
+        }
+        const username = meCalls === 1 ? 'olduser' : 'newuser';
+        return Promise.resolve({ data: { user: { username, role: 'user' } } });
+      });
+      const user = userEvent.setup();
+      render(
+        <AuthProvider>
+          <TestHarness />
+        </AuthProvider>
+      );
+      await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('olduser'));
+      await user.click(screen.getByRole('button', { name: 'Refresh' }));
+      await user.click(screen.getByRole('button', { name: 'Logout' }));
+      await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('none'));
+      return user;
+    };
+
+    it('does not restore the user after logout', async () => {
+      await renderWithPendingRefresh();
+
+      await act(async () => settleMe.resolve({ data: { user: { username: 'olduser', role: 'user' } } }));
+
+      expect(screen.getByTestId('user')).toHaveTextContent('none');
+    });
+
+    it('does not end the next session when the old request fails', async () => {
+      const user = await renderWithPendingRefresh();
+      api.post.mockResolvedValue({ data: { token: 'new-token', user: { username: 'newuser', role: 'user' } } });
+      await user.click(screen.getByRole('button', { name: 'Login' }));
+      await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('newuser'));
+
+      await act(async () => settleMe.reject(new Error('expired')));
+
+      expect(screen.getByTestId('user')).toHaveTextContent('newuser');
+      expect(screen.getByTestId('token')).toHaveTextContent('new-token');
+    });
   });
 
   it('starts unauthenticated with no token', async () => {
@@ -317,7 +370,7 @@ describe('AuthContext', () => {
   });
 
   it('register sends expected payload and returns success message', async () => {
-    api.post.mockResolvedValue({ data: { message: 'Registered' } });
+    api.post.mockResolvedValue({ data: { message: 'Registered', setupEmailSent: true } });
 
     render(
       <AuthProvider>
@@ -339,7 +392,7 @@ describe('AuthContext', () => {
       );
     });
 
-    expect(window.__authResult).toEqual({ success: true, message: 'Registered' });
+    expect(window.__authResult).toEqual({ success: true, message: 'Registered', setupEmailSent: true });
   });
 
   it('register returns default error message when response has no error', async () => {

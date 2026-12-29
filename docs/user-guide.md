@@ -55,11 +55,10 @@ On success you are redirected to the **Dashboard**.
 
 **Common login errors**
 
-| Message               | Cause                                                            |
-| --------------------- | ---------------------------------------------------------------- |
-| Invalid credentials   | Wrong username or password                                       |
-| Account is disabled   | Your account has been deactivated; contact an admin              |
-| Account setup pending | You registered but haven't set a password yet — check your email |
+| Message                                                                                                                                                | Cause                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Invalid credentials, or your account is disabled or not yet activated. If you registered recently, please check your email for the account setup link. | Your username or password is wrong, your account is disabled, or you have not set a password yet. For security, the message does not say which one applies. |
+| Account is disabled                                                                                                                                    | Your password is correct, but your account has been deactivated; contact an admin                                                                           |
 
 ---
 
@@ -311,7 +310,8 @@ Admins create users from the Users page as described below. Assignment Managers 
 
 The account is created in `pending` status. The user must set a password via the email link before logging in. If the
 optional group placement fails (e.g. the group filled up in the meantime), the user is still created and enrolled — a
-warning tells you to place them manually.
+warning tells you to place them manually. A warning also appears if the setup email was not sent. In that case, send it
+again later.
 
 > Only Admins can create Admin or Assignment Manager accounts. AMs can only enrol new users into subjects where they
 > manage an assignment.
@@ -435,7 +435,8 @@ section instead.
 6. Toggle **Send setup email** if new users should receive setup links.
 7. Click **Import**.
 
-A results summary shows how many were imported, skipped, and any row-level errors.
+A results summary shows how many were imported, skipped, and any row-level errors. It also lists the users whose setup
+email was not sent.
 
 #### Importing group mappings (Import Group Mappings page)
 

@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { Link, MemoryRouter, Routes, Route } from 'react-router-dom';
 import api from '@/utils/api';
 import Groups from '../../../src/pages/Groups.jsx';
 import { useAuth } from '../../../src/context/AuthContext.jsx';
@@ -125,6 +125,58 @@ describe('Groups page (groups of one assignment)', () => {
     const { container } = renderPage();
     expect(container.querySelector('.animate-spin')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Subjects' })).not.toBeInTheDocument();
+  });
+
+  it('drops the groups, selection and late responses of the previous assignment', async () => {
+    const user = userEvent.setup();
+    let finishRefetch;
+    setupApi();
+    const forFirstAssignment = api.get.getMockImplementation();
+    let firstListCalls = 0;
+    api.get.mockImplementation((url) => {
+      if (url.includes(OTHER_ASSIGNMENT_ID)) {
+        return new Promise(() => {});
+      }
+      if (url.endsWith(`/assignments/${ASSIGNMENT_ID}/groups`)) {
+        firstListCalls += 1;
+        if (firstListCalls > 1) {
+          return new Promise((resolve) => {
+            finishRefetch = () => resolve({ data: { groups: [makeGroup()] } });
+          });
+        }
+      }
+      return forFirstAssignment(url);
+    });
+    render(
+      <MemoryRouter initialEntries={[`/subjects/${SUBJECT_ID}/assignments/${ASSIGNMENT_ID}`]}>
+        <Link to={`/subjects/${SUBJECT_ID}/assignments/${OTHER_ASSIGNMENT_ID}`}>Other assignment</Link>
+        <Routes>
+          <Route path="/subjects/:subjectId/assignments/:assignmentId" element={<Groups />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(await screen.findByText('Group A')).toBeInTheDocument();
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(finishRefetch).toBeDefined());
+
+    await user.click(screen.getByRole('link', { name: 'Other assignment' }));
+    expect(screen.queryByText('Group A')).not.toBeInTheDocument();
+
+    await act(async () => finishRefetch());
+    expect(screen.queryByText('Group A')).not.toBeInTheDocument();
+  });
+
+  it('leaves Enter on a control inside a row to that control', async () => {
+    const user = userEvent.setup();
+    await setupPage();
+
+    screen.getByRole('button', { name: 'Delete Group' }).focus();
+    await user.keyboard('{Enter}');
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith(expect.stringMatching(new RegExp(`/groups/${GROUP_ID}$`)));
   });
 
   it('shows empty-state text when there are no groups', async () => {
@@ -705,7 +757,7 @@ describe('Groups page (groups of one assignment)', () => {
       expect(optionTexts.every((t) => !t.includes('bob'))).toBe(true);
     });
 
-    it('excludes admins and managers from the Add Member dropdown', async () => {
+    it('excludes admins, managers and suspended members from the Add Member dropdown', async () => {
       const user = userEvent.setup();
       const adminUser = {
         id: 'u0000000-0000-0000-0000-000000000020',
@@ -725,7 +777,14 @@ describe('Groups page (groups of one assignment)', () => {
         email: 'reg@test.com',
         role_name: 'user',
       };
-      await setupPage({ members: [], subjectUsers: [adminUser, managerUser, regularUser] });
+      const suspendedUser = {
+        ...regularUser,
+        id: 'suspended-id',
+        username: 'suspendeduser',
+        email: 'suspended@test.com',
+        membership_enabled: false,
+      };
+      await setupPage({ members: [], subjectUsers: [adminUser, managerUser, regularUser, suspendedUser] });
 
       await expandGroup(user);
       await waitFor(() => expect(screen.getByRole('combobox')).toBeInTheDocument());
@@ -734,6 +793,7 @@ describe('Groups page (groups of one assignment)', () => {
       expect(optionTexts.some((t) => t.includes('regularuser'))).toBe(true);
       expect(optionTexts.every((t) => !t.includes('adminuser'))).toBe(true);
       expect(optionTexts.every((t) => !t.includes('manageruser'))).toBe(true);
+      expect(optionTexts.every((t) => !t.includes('suspendeduser'))).toBe(true);
     });
 
     it('hides add member dropdown when group is full', async () => {
@@ -1388,6 +1448,12 @@ describe('Groups page (groups of one assignment)', () => {
 
   // ── Export Mappings ────────────────────────────────────────────────────
   describe('Export Mappings', () => {
+    it('is not offered to a manager of another assignment', async () => {
+      asNonManagingAM();
+      await setupPage();
+      expect(screen.queryByRole('button', { name: /export mappings/i })).not.toBeInTheDocument();
+    });
+
     it('calls the assignment-scoped export endpoint and triggers download', async () => {
       const { downloadCsv } = require('../../../src/utils/csv.js');
       const user = userEvent.setup();
