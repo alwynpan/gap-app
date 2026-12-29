@@ -11,11 +11,11 @@
     "test:allure": "playwright test && allure generate -o allure-report && allure open allure-report"
   },
   "devDependencies": {
-    "@playwright/test": "^1.61.1",
-    "@testcontainers/postgresql": "^11.14.0",
-    "allure": "^3.4.1",
-    "allure-playwright": "^3.6.0",
+    "@playwright/test": "^1.66.1",
+    "@testcontainers/postgresql": "^12.2.4",
+    "allure": "^3.34.1",
+    "allure-playwright": "^3.17.0",
     "bcryptjs": "^2.4.3",
-    "pg": "^8.14.1"
+    "pg": "^8.23.1"
   }
 }

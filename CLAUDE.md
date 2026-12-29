@@ -39,7 +39,7 @@ Incremental migrations live in `backend/src/db/migrations/` as numbered SQL file
 ```bash
 pnpm run test                                          # Run backend + frontend unit tests (from root)
 pnpm --filter gap-backend test                         # Backend tests with coverage
-pnpm --filter gap-backend exec jest tests/unit/auth.test.js  # Single backend test file
+pnpm --filter gap-backend test tests/unit/auth.test.js --coverage=false  # Single backend test file
 pnpm --filter gap-frontend test                        # Frontend tests with coverage
 pnpm --filter gap-frontend exec jest tests/unit/pages/Login.test.jsx  # Single frontend test
 pnpm run test:integration                              # Backend integration tests (Testcontainers)
