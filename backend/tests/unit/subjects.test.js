@@ -804,7 +804,7 @@ describe('Subjects Routes', () => {
         },
         mockReply
       );
-      expect(Subject.setMemberEnabled).toHaveBeenCalledWith(SUBJECT_ID, USER_ID, false);
+      expect(Subject.setMemberEnabled).toHaveBeenCalledWith(SUBJECT_ID, USER_ID, false, { regularUsersOnly: true });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Member suspended', membershipEnabled: false });
     });
 
@@ -821,7 +821,7 @@ describe('Subjects Routes', () => {
         mockReply
       );
       expect(Assignment.managesAnyInSubject).not.toHaveBeenCalled();
-      expect(Subject.setMemberEnabled).toHaveBeenCalledWith(SUBJECT_ID, USER_ID, true);
+      expect(Subject.setMemberEnabled).toHaveBeenCalledWith(SUBJECT_ID, USER_ID, true, { regularUsersOnly: false });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Member enabled', membershipEnabled: true });
     });
 

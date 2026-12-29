@@ -197,6 +197,51 @@ describe('Concurrent group placement', () => {
     });
   });
 
+  describe('when a promotion to staff races a change to the same student', () => {
+    let group;
+    let student;
+    let managerRoleId;
+
+    beforeEach(async () => {
+      group = await createGroup({ assignmentId: assignment.id, name: 'PromoteRace', maxMembers: 5 });
+      student = await createUser({ username: 'student', email: 'student@test.com', role: 'user' });
+      await addUserToSubject(student.id, subject.id);
+      const { rows } = await getPool().query(`SELECT id FROM roles WHERE name = 'assignment_manager'`);
+      managerRoleId = rows[0].id;
+    });
+
+    const place = () => UserGroup.assignUserToGroup(student.id, group.id);
+    const promote = () => User.update(student.id, { roleId: managerRoleId });
+    const suspendAsManager = () => Subject.setMemberEnabled(subject.id, student.id, false, { regularUsersOnly: true });
+    const race = (contenders) => raceOnLock('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [student.id], contenders);
+
+    it('refuses the placement when the promotion commits first', async () => {
+      const [promotion, placement] = await race([promote, place]);
+
+      expect(promotion.ok).toBe(true);
+      expect(placement.ok).toBe(false);
+      expect(placement.err.statusCode).toBe(403);
+      expect(await seatsTaken(group.id)).toBe(0);
+    });
+
+    it('removes the new seat when the placement commits first', async () => {
+      const [placement, promotion] = await race([place, promote]);
+
+      expect(placement.ok).toBe(true);
+      expect(promotion.ok).toBe(true);
+      expect(await seatsTaken(group.id)).toBe(0);
+    });
+
+    it('refuses a suspension by a manager when the promotion commits first', async () => {
+      const [promotion, suspension] = await race([promote, suspendAsManager]);
+
+      expect(promotion.ok).toBe(true);
+      expect(suspension.ok).toBe(false);
+      expect(suspension.err.statusCode).toBe(403);
+      expect(await Subject.isMember(subject.id, student.id)).toBe(true);
+    });
+  });
+
   // Deletion queues first, so it holds the assignment when it cascades. A
   // placement that locked the group before the assignment would deadlock here.
   it('does not deadlock when a placement races deletion of the parent assignment', async () => {

@@ -220,10 +220,16 @@ const setAssignmentManagersSchema = z.object({
   userIds: uuidArraySchema.max(2000, 'At most 2000 users per request'),
 });
 
-const updateUserGroupSchema = z.object({
-  assignmentId: z.string().uuid('Invalid assignment ID'),
-  groupId: z.string().uuid('Invalid group ID').nullable(),
-});
+const updateUserGroupSchema = z
+  .object({
+    assignmentId: z.string().uuid('Invalid assignment ID'),
+    groupId: z.string().uuid('Invalid group ID').nullable(),
+    expectedGroupId: z.string().uuid('Invalid expected group ID').optional(),
+  })
+  .refine((body) => body.groupId !== null || body.expectedGroupId !== undefined, {
+    message: 'expectedGroupId is required when removing a user from a group',
+    path: ['expectedGroupId'],
+  });
 
 const updateGroupSchema = z.object({
   name: groupNameSchema.optional(),

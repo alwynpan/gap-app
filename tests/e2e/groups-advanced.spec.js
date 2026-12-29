@@ -62,6 +62,30 @@ test.describe('Groups — Advanced Admin Features', () => {
     await expect(row.getByText('0 / 5')).toBeVisible();
   });
 
+  // ── Members ────────────────────────────────────────────────────────────────
+
+  test('removing a member who was moved elsewhere keeps the new placement', async ({ page }) => {
+    const shown = await createGroup({ assignmentId: assignment.id, name: 'ShownGroup' });
+    const movedTo = await createGroup({ assignmentId: assignment.id, name: 'MovedToGroup' });
+    const student = await createUser({ username: 'movedstudent', email: 'movedstudent@test.com' });
+    await assignUserToGroup('movedstudent', shown.id);
+
+    await loginAsAdmin(page);
+    await page.goto(groupsUrl());
+    await page.locator('table tbody tr').filter({ hasText: 'ShownGroup' }).click();
+    const remove = page.getByRole('button', { name: 'Remove movedstudent' });
+    await expect(remove).toBeVisible();
+
+    // Another staff member moves the student while this page is open
+    await assignUserToGroup('movedstudent', movedTo.id);
+    await remove.click();
+
+    await expect(page.getByText(/no longer in this group/)).toBeVisible();
+    await expect(remove).toHaveCount(0);
+    const rows = await query('SELECT group_id FROM user_groups WHERE user_id = $1', [student.id]);
+    expect(rows).toEqual([{ group_id: movedTo.id }]);
+  });
+
   // ── Enable / Disable toggle ────────────────────────────────────────────────
 
   test('admin can disable an enabled group', async ({ page }) => {

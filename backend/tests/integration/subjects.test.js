@@ -737,6 +737,35 @@ describe('PUT /api/subjects/:id/users/:userId', () => {
     expect(res.statusCode).toBe(403);
   });
 
+  it('managing AM cannot suspend or re-enable staff, but an admin can', async () => {
+    const peer = await createUser({ username: 'peer', email: 'peer@test.com', role: 'assignment_manager' });
+    const otherAdmin = await createUser({ username: 'admin2', email: 'admin2@test.com', role: 'admin' });
+    const setEnabled = (id, enabled, token) =>
+      app.inject({
+        method: 'PUT',
+        url: `/api/subjects/${s1.id}/users/${id}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { enabled },
+      });
+    const isEnabled = async (id) => {
+      const { rows } = await getPool().query(
+        'SELECT enabled FROM user_subjects WHERE user_id = $1 AND subject_id = $2',
+        [id, s1.id]
+      );
+      return rows[0].enabled;
+    };
+
+    for (const staff of [peer, otherAdmin]) {
+      await addUserToSubject(staff.id, s1.id);
+      expect((await setEnabled(staff.id, false, amToken)).statusCode).toBe(403);
+      expect(await isEnabled(staff.id)).toBe(true);
+
+      expect((await setEnabled(staff.id, false, adminToken)).statusCode).toBe(200);
+      expect((await setEnabled(staff.id, true, amToken)).statusCode).toBe(403);
+      expect(await isEnabled(staff.id)).toBe(false);
+    }
+  });
+
   it('returns 400 for invalid UUIDs and invalid body', async () => {
     const badSubject = await app.inject({
       method: 'PUT',

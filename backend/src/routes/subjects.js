@@ -396,7 +396,9 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Subject not found' });
         }
 
-        const updated = await Subject.setMemberEnabled(subjectId, userId, body.enabled);
+        const updated = await Subject.setMemberEnabled(subjectId, userId, body.enabled, {
+          regularUsersOnly: role !== 'admin',
+        });
         if (!updated) {
           return reply.code(404).send({ error: 'User is not a member of this subject' });
         }
@@ -406,6 +408,9 @@ async function subjectsRoutes(fastify, _options) {
           membershipEnabled: body.enabled,
         });
       } catch (error) {
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
         logger.error('Set subject member enabled error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to update subject member' });
       }

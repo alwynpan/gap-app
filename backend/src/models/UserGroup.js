@@ -1,10 +1,11 @@
 const pool = require('../db/pool');
+const Role = require('./Role');
 
 /**
  * Per-assignment group membership (user_groups table).
- * A user has at most one group per assignment (DB primary key), and may only
- * be placed in a group of a subject they belong to — the latter is enforced
- * here for ALL callers, admin included.
+ * A user has at most one group per assignment (DB primary key). Only regular
+ * users may be placed, and only in a group of a subject they belong to — both
+ * are enforced here for ALL callers, admin included.
  */
 class UserGroup {
   static async findMembership(userId, assignmentId) {
@@ -66,18 +67,9 @@ class UserGroup {
     return result.rows;
   }
 
-  static async remove(userId, assignmentId) {
-    const result = await pool.query('DELETE FROM user_groups WHERE user_id = $1 AND assignment_id = $2 RETURNING *', [
-      userId,
-      assignmentId,
-    ]);
-    return result.rows[0] || null;
-  }
-
   /**
    * Remove a membership only if it still points at the expected group, so a
-   * self-service leave cannot delete a reassignment made after the caller's
-   * membership check.
+   * stale request cannot delete a reassignment made after the page was loaded.
    *
    * @returns {Promise<object|null>} The deleted row, or null if it no longer matched.
    */
@@ -149,7 +141,7 @@ class UserGroup {
 
   /**
    * Atomically place a user in a group, checking that the group exists, the user
-   * is an active member of the parent subject, the user has no other group in the
+   * has the regular `user` role and is an active member of the parent subject, the user has no other group in the
    * assignment (unless `replace`), and capacity allows. Throws errors with a
    * `statusCode` property.
    *
@@ -218,9 +210,14 @@ class UserGroup {
       // Then the parent users row, matching the order a user deletion uses
       // (users -> cascade to user_subjects). Without this, placement holding
       // user_subjects and waiting on the users FK check could deadlock against a
-      // deletion holding users and waiting to cascade. KEY SHARE blocks deletion
-      // but not concurrent placements.
-      await client.query('SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE', [userId]);
+      // deletion holding users and waiting to cascade. The lock also holds off a
+      // role change, so a promotion cannot leave staff holding a new seat.
+      const roleName = await Role.lockUserRole(client, userId);
+      if (roleName !== null && roleName !== 'user') {
+        const err = new Error('Admins and Assignment Managers cannot be assigned to a group');
+        err.statusCode = 403;
+        throw err;
+      }
 
       // Universal constraint: the target user must be an active (non-suspended)
       // member of the parent subject. Locked, so a concurrent suspension either

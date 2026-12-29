@@ -1072,6 +1072,33 @@ describe('Users page', () => {
       });
     });
 
+    it('warns that a staff role removes the groups, only for a user who has groups', async () => {
+      const user = userEvent.setup();
+      const grouped = {
+        ...initialUsers[0],
+        memberships: [
+          { subject_id: 's1', assignment_id: 'a1', assignment_name: 'A1', group_id: 'g1', group_name: 'Team A' },
+        ],
+      };
+      await setupRenderedPage([grouped, { ...initialUsers[0], id: 'u-free', username: 'free', memberships: [] }]);
+      const warning = /removes the user from all their groups/i;
+      const openEditor = async (index) => {
+        await user.click(screen.getAllByRole('button', { name: /edit user profile/i })[index]);
+        return within(screen.getByRole('dialog')).getByRole('combobox');
+      };
+
+      const roleSelect = await openEditor(0);
+      expect(screen.queryByText(warning)).not.toBeInTheDocument();
+      await user.selectOptions(roleSelect, 'assignment_manager');
+      expect(screen.getByText(warning)).toBeInTheDocument();
+      await user.selectOptions(roleSelect, 'user');
+      expect(screen.queryByText(warning)).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /cancel/i }));
+
+      await user.selectOptions(await openEditor(1), 'assignment_manager');
+      expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    });
+
     it('sends enabled when the edited account is an admin', async () => {
       const user = userEvent.setup();
       await setupRenderedPage();

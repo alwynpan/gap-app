@@ -50,15 +50,15 @@ backend/
 
 | Suite                 | Tests | Focus                                                                 |
 | --------------------- | ----: | --------------------------------------------------------------------- |
-| `users.test.js`       |    81 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
-| `groups.test.js`      |    55 | Group CRUD, capacity, join/leave, per-assignment placement            |
+| `users.test.js`       |    87 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
+| `groups.test.js`      |    56 | Group CRUD, capacity, join/leave, per-assignment placement            |
 | `assignments.test.js` |    58 | Assignment CRUD, manager assignment, join lock, mapping import/export |
-| `subjects.test.js`    |    53 | Subject CRUD, enrolment, per-subject suspension, cascade deletion     |
+| `subjects.test.js`    |    54 | Subject CRUD, enrolment, per-subject suspension, cascade deletion     |
 | `auth.test.js`        |    34 | Login, registration, password reset, principal revocation             |
 | `migrations.test.js`  |     8 | Legacy pre-UUID database upgrade and convergence with a fresh install |
-| `concurrency.test.js` |    13 | Overlapping placements, admin and manager changes, password links     |
+| `concurrency.test.js` |    16 | Overlapping placements, admin and manager changes, password links     |
 | `server.test.js`      |     1 | Health check used by the production Docker image                      |
-| **Total**             |   303 |                                                                       |
+| **Total**             |   314 |                                                                       |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
@@ -92,69 +92,72 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ---
 
-### `users.test.js` — 81 tests
+### `users.test.js` — 87 tests
 
-| Endpoint                      | Scenario                                                             |
-| ----------------------------- | -------------------------------------------------------------------- |
-| `GET /api/users`              | ✅ Admin can list users                                              |
-|                               | ✅ Assignment manager → 403 (admin-only)                             |
-|                               | ✅ Regular user → 403                                                |
-|                               | ✅ No token → 401                                                    |
-|                               | ✅ Filter by `role=admin`                                            |
-|                               | ✅ Invalid role filter → 400                                         |
-|                               | ✅ Filter by `status=active`                                         |
-|                               | ✅ Invalid status filter → 400                                       |
-|                               | ✅ Combined filters (`role=user&status=active`)                      |
-| `GET /api/users/:id`          | ✅ Admin gets any user                                               |
-|                               | ✅ Assignment manager sees only data in subjects they manage         |
-|                               | ✅ User gets own profile                                             |
-|                               | ✅ User cannot get another user → 403                                |
-|                               | ✅ Non-existent user → 404                                           |
-|                               | ✅ Invalid UUID → 400                                                |
-|                               | ✅ `password_hash` not exposed                                       |
-| `POST /api/users`             | ✅ Admin creates user (pending status)                               |
-|                               | ✅ Setup email not sent → user created, response has a warning       |
-|                               | ✅ Admin creates assignment_manager                                  |
-|                               | ✅ Assignment manager cannot create admin → 403                      |
-|                               | ✅ Regular user cannot create users → 403                            |
-|                               | ✅ Duplicate username → 409                                          |
-|                               | ✅ Duplicate email → 409                                             |
-|                               | ✅ Non-existent group → 404                                          |
-|                               | ✅ Group at capacity → 201 with a warning                            |
-| `PUT /api/users/:id`          | ✅ Admin updates email                                               |
-|                               | ✅ Admin disables user                                               |
-|                               | ✅ Cannot disable built-in admin → 400                               |
-|                               | ✅ Assignment manager cannot edit admin → 403                        |
-|                               | ✅ Username change prevented → 400                                   |
-| `PUT /api/users/:id/group`    | ✅ Admin assigns user to group                                       |
-|                               | ✅ Admin removes user from group (null)                              |
-|                               | ✅ Missing groupId in body → 400                                     |
-|                               | ✅ Regular user → 403                                                |
-| `PUT /api/users/:id/password` | ✅ User changes own password                                         |
-|                               | ✅ Wrong current password → 401                                      |
-|                               | ✅ New password too short → 400                                      |
-|                               | ✅ Cannot change another user's password → 403                       |
-| `DELETE /api/users/:id`       | ✅ Admin deletes user                                                |
-|                               | ✅ Non-existent user → 404                                           |
-|                               | ✅ Cannot delete own account → 400                                   |
-|                               | ✅ Regular user → 403                                                |
-| `DELETE /api/users/bulk`      | ✅ Admin bulk deletes                                                |
-|                               | ✅ Empty ids → 400                                                   |
-|                               | ✅ Invalid UUIDs → 400                                               |
-|                               | ✅ Own ID in list → 400                                              |
-| `POST /api/users/import`      | ✅ Admin imports new users                                           |
-|                               | ✅ Setup emails not sent → users imported, listed in `emailErrors`   |
-|                               | ✅ Skip existing (conflictAction=skip)                               |
-|                               | ✅ Overwrite existing (conflictAction=overwrite)                     |
-|                               | ✅ Cannot overwrite admin account                                    |
-|                               | ✅ Assignment manager can import users                               |
-|                               | ✅ AM importing with overwrite skips admin/AM accounts → error entry |
-|                               | ✅ Empty users array → 400                                           |
-|                               | ✅ Regular user → 403                                                |
+| Endpoint                      | Scenario                                                                     |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| `GET /api/users`              | ✅ Admin can list users                                                      |
+|                               | ✅ Assignment manager → 403 (admin-only)                                     |
+|                               | ✅ Regular user → 403                                                        |
+|                               | ✅ No token → 401                                                            |
+|                               | ✅ Filter by `role=admin`                                                    |
+|                               | ✅ Invalid role filter → 400                                                 |
+|                               | ✅ Filter by `status=active`                                                 |
+|                               | ✅ Invalid status filter → 400                                               |
+|                               | ✅ Combined filters (`role=user&status=active`)                              |
+| `GET /api/users/:id`          | ✅ Admin gets any user                                                       |
+|                               | ✅ Assignment manager sees only data in subjects they manage                 |
+|                               | ✅ User gets own profile                                                     |
+|                               | ✅ User cannot get another user → 403                                        |
+|                               | ✅ Non-existent user → 404                                                   |
+|                               | ✅ Invalid UUID → 400                                                        |
+|                               | ✅ `password_hash` not exposed                                               |
+| `POST /api/users`             | ✅ Admin creates user (pending status)                                       |
+|                               | ✅ Setup email not sent → user created, response has a warning               |
+|                               | ✅ Admin creates assignment_manager                                          |
+|                               | ✅ Assignment manager cannot create admin → 403                              |
+|                               | ✅ Regular user cannot create users → 403                                    |
+|                               | ✅ Duplicate username → 409                                                  |
+|                               | ✅ Duplicate email → 409                                                     |
+|                               | ✅ Non-existent group → 404                                                  |
+|                               | ✅ Group at capacity → 201 with a warning                                    |
+| `PUT /api/users/:id`          | ✅ Admin updates email                                                       |
+|                               | ✅ Changing the role to staff removes all groups, keeps enrolments           |
+|                               | ✅ Admin disables user                                                       |
+|                               | ✅ Cannot disable built-in admin → 400                                       |
+|                               | ✅ Assignment manager cannot edit admin → 403                                |
+|                               | ✅ Username change prevented → 400                                           |
+| `PUT /api/users/:id/group`    | ✅ Admin assigns user to group                                               |
+|                               | ✅ Admin removes user from group (null)                                      |
+|                               | ✅ Removal that names an earlier group → 409, new placement kept             |
+|                               | ✅ Admin or manager as target → 403; staff already in a group can be removed |
+|                               | ✅ Missing groupId in body → 400                                             |
+|                               | ✅ Regular user → 403                                                        |
+| `PUT /api/users/:id/password` | ✅ User changes own password                                                 |
+|                               | ✅ Wrong current password → 401                                              |
+|                               | ✅ New password too short → 400                                              |
+|                               | ✅ Cannot change another user's password → 403                               |
+| `DELETE /api/users/:id`       | ✅ Admin deletes user                                                        |
+|                               | ✅ Non-existent user → 404                                                   |
+|                               | ✅ Cannot delete own account → 400                                           |
+|                               | ✅ Regular user → 403                                                        |
+| `DELETE /api/users/bulk`      | ✅ Admin bulk deletes                                                        |
+|                               | ✅ Empty ids → 400                                                           |
+|                               | ✅ Invalid UUIDs → 400                                                       |
+|                               | ✅ Own ID in list → 400                                                      |
+| `POST /api/users/import`      | ✅ Admin imports new users                                                   |
+|                               | ✅ Setup emails not sent → users imported, listed in `emailErrors`           |
+|                               | ✅ Skip existing (conflictAction=skip)                                       |
+|                               | ✅ Overwrite existing (conflictAction=overwrite)                             |
+|                               | ✅ Cannot overwrite admin account                                            |
+|                               | ✅ Assignment manager can import users                                       |
+|                               | ✅ AM importing with overwrite skips admin/AM accounts → error entry         |
+|                               | ✅ Empty users array → 400                                                   |
+|                               | ✅ Regular user → 403                                                        |
 
 ---
 
-### `groups.test.js` — 55 tests
+### `groups.test.js` — 56 tests
 
 | Endpoint                     | Scenario                                                       |
 | ---------------------------- | -------------------------------------------------------------- |
@@ -189,6 +192,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                              | ✅ Empty ids or invalid UUIDs → 400                            |
 |                              | ✅ Regular user → 403                                          |
 | `POST /api/groups/:id/join`  | ✅ Subject member joins an enabled group                       |
+|                              | ✅ Admin or manager → 403, also when enrolled                  |
 |                              | ✅ Non-member of the subject → 403                             |
 |                              | ✅ Account disabled after login → 401                          |
 |                              | ✅ Disabled group → 400                                        |

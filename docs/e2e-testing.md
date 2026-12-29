@@ -315,6 +315,12 @@ Tests bulk group creation, enable/disable toggle, member limits, CSV export, and
 | bulk create groups with prefix and count                     | Filling prefix "BulkGroup" and count 3 creates BulkGroup1, BulkGroup2, BulkGroup3 (1-digit padding for n < 10) |
 | bulk create with member limit sets max_members on all groups | Setting a limit of 5 in the bulk-create form applies to every created group (shown as "0 / 5" in the table)    |
 
+**Members**
+
+| Test                                                              | What it verifies                                                                                                 |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| removing a member who was moved elsewhere keeps the new placement | If another staff member moves the user first, Remove shows a conflict, reloads the list, and keeps the new group |
+
 **Enable / Disable**
 
 | Test                                 | What it verifies                                                                   |
@@ -445,7 +451,7 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `subject-suspension.spec.js` |       3 |
 | `assignments.spec.js`        |       8 |
 | `hierarchy-workflow.spec.js` |       1 |
-| `groups-advanced.spec.js`    |      10 |
+| `groups-advanced.spec.js`    |      11 |
 | `join-constraints.spec.js`   |       4 |
 | `settings.spec.js`           |       6 |
 | `dashboard-advanced.spec.js` |       5 |
@@ -453,7 +459,7 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `typed-deletion.spec.js`     |       6 |
 | `bulk-operations.spec.js`    |       4 |
 | `import-users.spec.js`       |       5 |
-| **Total**                    | **158** |
+| **Total**                    | **159** |
 
 ---
 

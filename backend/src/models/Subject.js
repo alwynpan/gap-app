@@ -1,4 +1,5 @@
 const pool = require('../db/pool');
+const Role = require('./Role');
 
 // member_count counts active participants only, matching isMember's rule that a
 // suspended membership is not a membership; roster_count includes suspended rows.
@@ -238,12 +239,24 @@ class Subject {
    * removes the user's group memberships within the subject's assignments,
    * in a single transaction (mirrors removeUser).
    *
+   * @param {{regularUsersOnly?: boolean}} [options] true for assignment managers,
+   *   who may not suspend or re-enable staff.
    * @returns {Promise<boolean>} true if a membership row was updated.
+   * @throws {Error} statusCode 403 when regularUsersOnly is set and the target is staff.
    */
-  static async setMemberEnabled(subjectId, userId, enabled) {
+  static async setMemberEnabled(subjectId, userId, enabled, { regularUsersOnly = false } = {}) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+
+      if (regularUsersOnly) {
+        const roleName = await Role.lockUserRole(client, userId);
+        if (roleName !== null && roleName !== 'user') {
+          const err = new Error('Only admins can suspend or enable staff members');
+          err.statusCode = 403;
+          throw err;
+        }
+      }
 
       // Same lock order as removeUser and UserGroup.assignUserToGroup, so a
       // placement racing a suspension cannot leave the suspended member holding

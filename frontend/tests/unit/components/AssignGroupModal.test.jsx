@@ -152,6 +152,7 @@ describe('AssignGroupModal', () => {
         {
           assignmentId: assignmentWithMembership.id,
           groupId: null,
+          expectedGroupId: groups[0].id,
         }
       );
     });
