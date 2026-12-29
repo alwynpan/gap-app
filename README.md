@@ -32,7 +32,7 @@ and `/health` to the backend, everything else to the frontend nginx.
 
 ### Backend
 
-- **Runtime:** Node.js 20
+- **Runtime:** Node.js 24 (24.9 or later)
 - **Framework:** Fastify
 - **Database:** PostgreSQL 15 (dev) / 16 (production)
 - **Authentication:** JWT (`@fastify/jwt`)
@@ -241,8 +241,8 @@ migration file — never edit existing ones.
 
 ```bash
 npm test                                        # Run all unit tests (backend + frontend, from project root)
-cd backend && npx jest --coverage               # Backend only, with coverage report
-cd backend && npx jest tests/unit/auth.test.js  # Single file
+pnpm --filter gap-backend test                  # Backend only, with coverage report
+pnpm --filter gap-backend test tests/unit/auth.test.js --coverage=false  # Single file
 ```
 
 ### Frontend unit tests
