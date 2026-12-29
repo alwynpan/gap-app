@@ -245,6 +245,40 @@ describe('GET /api/users/:id', () => {
     expect(body.user).not.toHaveProperty('password_hash');
   });
 
+  // The AM scope on GET was previously guarded only by a mocked unit test.
+  it('assignment manager can get a user inside a subject they manage', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/users/${user1.id}`,
+      headers: { authorization: `Bearer ${amToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body).user.username).toBe('user1');
+  });
+
+  it('assignment manager is refused a user outside their managed subjects', async () => {
+    const outsider = await createUser({ username: 'outsider', email: 'outsider@test.com', role: 'user' });
+    await addUserToSubject(outsider.id, subject2.id);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/users/${outsider.id}`,
+      headers: { authorization: `Bearer ${amToken}` },
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('assignment manager is refused a user enrolled in no subject at all', async () => {
+    const orphan = await createUser({ username: 'orphan', email: 'orphan@test.com', role: 'user' });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/users/${orphan.id}`,
+      headers: { authorization: `Bearer ${amToken}` },
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
   it('user can get their own profile but not another user', async () => {
     const own = await app.inject({
       method: 'GET',
@@ -1212,6 +1246,61 @@ describe('POST /api/users/import', () => {
       subject1.id,
     ]);
     expect(rows.rows[0].c).toBe(1);
+  });
+
+  it('AM cannot overwrite an existing account from outside their managed subjects', async () => {
+    const db = getPool();
+    const victim = await createUser({ username: 'victim1', email: 'victim1@test.com', role: 'user' });
+    await addUserToSubject(victim.id, subject2.id); // AM manages subject1 only
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/users/import',
+      headers: { authorization: `Bearer ${amToken}` },
+      payload: {
+        users: [{ username: 'victim1', email: 'attacker@evil.test', firstName: 'Taken', lastName: 'Over' }],
+        subjectId: subject1.id,
+        conflictAction: 'overwrite',
+        sendSetupEmail: false,
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body).imported).toBe(0);
+
+    // The address must be untouched — owning it is what makes a reset a takeover.
+    const after = await db.query('SELECT email FROM users WHERE id = $1', [victim.id]);
+    expect(after.rows[0].email).toBe('victim1@test.com');
+
+    // And the import must not have enrolled them to justify itself after the fact.
+    const enrolled = await db.query(
+      'SELECT COUNT(*)::int AS c FROM user_subjects WHERE user_id = $1 AND subject_id = $2',
+      [victim.id, subject1.id]
+    );
+    expect(enrolled.rows[0].c).toBe(0);
+  });
+
+  it('AM cannot overwrite a peer assignment manager via import', async () => {
+    const db = getPool();
+    const peer = await createUser({ username: 'peeram', email: 'peeram@test.com', role: 'assignment_manager' });
+    await addUserToSubject(peer.id, subject1.id); // inside the caller's scope
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/users/import',
+      headers: { authorization: `Bearer ${amToken}` },
+      payload: {
+        users: [{ username: 'peeram', email: 'stolen@evil.test', firstName: 'P', lastName: 'A' }],
+        subjectId: subject1.id,
+        conflictAction: 'overwrite',
+        sendSetupEmail: false,
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body).imported).toBe(0);
+    const after = await db.query('SELECT email FROM users WHERE id = $1', [peer.id]);
+    expect(after.rows[0].email).toBe('peeram@test.com');
   });
 
   it('cannot overwrite admin account via import', async () => {

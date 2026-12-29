@@ -41,6 +41,8 @@ backend/
   modules load.
 - **`NODE_ENV=development`** — required so the server's `isDev=true` branch applies, giving relaxed rate limits (5 000
   req/min) suitable for integration tests.
+- **Non-UTC time zone** — `jest.integration.config.js` sets `TZ=Australia/Melbourne`. The database container runs in
+  UTC. Tests fail if a stored timestamp loses its offset.
 
 ---
 
@@ -48,17 +50,18 @@ backend/
 
 | Suite                 | Tests | Focus                                                                 |
 | --------------------- | ----: | --------------------------------------------------------------------- |
-| `users.test.js`       |    73 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
+| `users.test.js`       |    78 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
 | `groups.test.js`      |    55 | Group CRUD, capacity, join/leave, per-assignment placement            |
 | `assignments.test.js` |    54 | Assignment CRUD, manager assignment, join lock, mapping import/export |
 | `subjects.test.js`    |    53 | Subject CRUD, enrolment, per-subject suspension, cascade deletion     |
-| `auth.test.js`        |    30 | Login, registration, password reset, principal revocation             |
-| `migrations.test.js`  |     7 | Legacy pre-UUID database upgrade and convergence with a fresh install |
-| **Total**             |   272 |                                                                       |
+| `auth.test.js`        |    34 | Login, registration, password reset, principal revocation             |
+| `migrations.test.js`  |     8 | Legacy pre-UUID database upgrade and convergence with a fresh install |
+| `concurrency.test.js` |     6 | Overlapping group placement, suspension and admin deletion            |
+| **Total**             |   288 |                                                                       |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
-### `auth.test.js` — 30 tests
+### `auth.test.js` — 34 tests
 
 | Endpoint                         | Scenario                                                                     |
 | -------------------------------- | ---------------------------------------------------------------------------- |
@@ -88,7 +91,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ---
 
-### `users.test.js` — 73 tests
+### `users.test.js` — 78 tests
 
 | Endpoint                      | Scenario                                                             |
 | ----------------------------- | -------------------------------------------------------------------- |
@@ -200,7 +203,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ---
 
-### `migrations.test.js` — 7 tests
+### `migrations.test.js` — 8 tests
 
 Upgrades a real pre-hierarchy database rather than building the current schema. The rest of the suite starts from
 `createSQL`, so it cannot catch a migration that only breaks when older objects are already present — which is how two
@@ -209,12 +212,13 @@ upgrade outages shipped (a UUID foreign key to a still-INTEGER `users.id`, and a
 
 | Scenario                         | Coverage                                                        |
 | -------------------------------- | --------------------------------------------------------------- |
-| Pre-UUID legacy upgrade          | ✅ Applies `createSQL` + 001–017 without failing                |
+| Pre-UUID legacy upgrade          | ✅ Applies `createSQL` + 001–018 without failing                |
 | Id conversion                    | ✅ `users.id` becomes UUID and every account survives           |
 | Role rename                      | ✅ `team_manager` → `assignment_manager`, no duplicate role     |
 | Hierarchy creation               | ✅ All five hierarchy tables exist; `users.group_id` is gone    |
 | Convergence with a fresh install | ✅ Identical columns, widths, defaults, constraints and indexes |
 | Shipped column widths            | ✅ `username`/`email`/`student_id` keep their real widths       |
+| Link expiry conversion           | ✅ Migration 018 reads zoneless expiry values as UTC            |
 | Idempotency                      | ✅ Re-applying `createSQL` changes nothing                      |
 
 ---
