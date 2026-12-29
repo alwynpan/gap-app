@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { cleanDatabase, createUser } = require('../helpers/db');
+const { cleanDatabase, createUser, createHierarchy, assignUserToGroup, query } = require('../helpers/db');
 const { loginAsAdmin } = require('../helpers/auth');
 
 test.describe('Users — Enable/Disable via Edit Modal', () => {
@@ -93,6 +93,37 @@ test.describe('Users — Role Change via Edit Modal', () => {
 
     // The role badge in the table should display "Assignment Manager"
     await expect(row.getByText('Assignment Manager')).toBeVisible({ timeout: 10000 });
+  });
+});
+
+test.describe('Users — Manage Subjects', () => {
+  test.beforeEach(async () => {
+    await cleanDatabase();
+  });
+
+  test('admin removes a user from one subject; its group goes, the other subject stays', async ({ page }) => {
+    const removed = await createHierarchy({ subjectName: 'Remove Me', groups: [{ name: 'Old Group' }] });
+    const kept = await createHierarchy({ subjectName: 'Keep Me', groups: [{ name: 'Kept Group' }] });
+    const student = await createUser({ username: 'movestudent', email: 'movestudent@test.com' });
+    await assignUserToGroup('movestudent', removed.groups[0].id);
+    await assignUserToGroup('movestudent', kept.groups[0].id);
+
+    await loginAsAdmin(page);
+    await page.goto('/users');
+    // The user is listed once per subject, so either row opens the same modal
+    const rows = page.getByRole('row').filter({ hasText: 'movestudent' });
+    await rows.first().getByRole('button', { name: 'Manage Subjects' }).click();
+
+    const dialog = page.getByRole('dialog', { name: /Manage Subjects/ });
+    await dialog.getByRole('checkbox', { name: 'Remove Me' }).uncheck();
+    await expect(dialog.getByText(/also removes the user's group memberships/)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('Subjects updated successfully')).toBeVisible();
+
+    const subjects = await query('SELECT subject_id FROM user_subjects WHERE user_id = $1', [student.id]);
+    expect(subjects).toEqual([{ subject_id: kept.subject.id }]);
+    const groups = await query('SELECT group_id FROM user_groups WHERE user_id = $1', [student.id]);
+    expect(groups).toEqual([{ group_id: kept.groups[0].id }]);
   });
 });
 

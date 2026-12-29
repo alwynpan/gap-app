@@ -52,12 +52,13 @@ backend/
 | --------------------- | ----: | --------------------------------------------------------------------- |
 | `users.test.js`       |    81 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
 | `groups.test.js`      |    55 | Group CRUD, capacity, join/leave, per-assignment placement            |
-| `assignments.test.js` |    54 | Assignment CRUD, manager assignment, join lock, mapping import/export |
+| `assignments.test.js` |    58 | Assignment CRUD, manager assignment, join lock, mapping import/export |
 | `subjects.test.js`    |    53 | Subject CRUD, enrolment, per-subject suspension, cascade deletion     |
 | `auth.test.js`        |    34 | Login, registration, password reset, principal revocation             |
 | `migrations.test.js`  |     8 | Legacy pre-UUID database upgrade and convergence with a fresh install |
 | `concurrency.test.js` |    13 | Overlapping placements, admin and manager changes, password links     |
-| **Total**             |   298 |                                                                       |
+| `server.test.js`      |     1 | Health check used by the production Docker image                      |
+| **Total**             |   303 |                                                                       |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
