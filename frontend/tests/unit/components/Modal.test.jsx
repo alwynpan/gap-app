@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Modal from '../../../src/components/Modal.jsx';
@@ -100,6 +101,33 @@ describe('Modal', () => {
     // Escape still works, so the dialog is never a trap
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // autoFocus runs before effects, so an opener read in an effect is already lost.
+  it('restores focus to the trigger when a field uses autoFocus', async () => {
+    const user = userEvent.setup();
+    function Page() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open dialog
+          </button>
+          {open && (
+            <Modal title="Create" onClose={() => setOpen(false)}>
+              <input aria-label="Name" autoFocus />
+            </Modal>
+          )}
+        </>
+      );
+    }
+    render(<Page />);
+    await user.click(screen.getByRole('button', { name: 'Open dialog' }));
+    expect(screen.getByLabelText('Name')).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.getByRole('button', { name: 'Open dialog' })).toHaveFocus();
   });
 
   it('restores focus to the trigger when it unmounts', async () => {

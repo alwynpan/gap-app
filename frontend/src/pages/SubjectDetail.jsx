@@ -11,7 +11,7 @@ import { parseBody, createAssignmentSchema } from '../utils/schemas.js';
 import { API_BASE } from '../config.js';
 import Modal from '../components/Modal.jsx';
 
-function SubjectDetail() {
+function SubjectDetailContent() {
   const { subjectId } = useParams();
   const { isAdmin, user } = useAuth();
   const navigate = useNavigate();
@@ -226,6 +226,10 @@ function SubjectDetail() {
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
+                        // Keys pressed on a control inside the row belong to that control
+                        if (e.target !== e.currentTarget) {
+                          return;
+                        }
                         if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
                           e.preventDefault();
                           navigate(`/subjects/${subjectId}/assignments/${assignment.id}`);
@@ -263,7 +267,14 @@ function SubjectDetail() {
           )}
 
           {/* Members section — visible only to admins and managers of this subject */}
-          {subject && canManage && <SubjectMembersSection subject={subject} isAdmin={isAdmin} canManage={canManage} />}
+          {subject && canManage && (
+            <SubjectMembersSection
+              subject={subject}
+              isAdmin={isAdmin}
+              canManage={canManage}
+              managedAssignmentIds={(user?.managedAssignments || []).map((a) => a.id)}
+            />
+          )}
         </div>
       </main>
 
@@ -320,6 +331,12 @@ function SubjectDetail() {
       )}
     </div>
   );
+}
+
+/** Remount per subject, so no state or late response from one subject can act on another. */
+function SubjectDetail() {
+  const { subjectId } = useParams();
+  return <SubjectDetailContent key={subjectId} />;
 }
 
 export default SubjectDetail;

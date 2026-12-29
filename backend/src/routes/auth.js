@@ -13,6 +13,11 @@ const { logger } = require('../utils/logger');
 // spend the same time as successful ones. Cost 12 matches the default rounds.
 const DUMMY_PASSWORD_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEe.9zTGDe8bkQ9Ug7EMmPuTPh5CUuLzGE.';
 
+// One answer for every failed login: it names all the causes, so it confirms none.
+const LOGIN_FAILED_MESSAGE =
+  'Invalid credentials, or your account is disabled or not yet activated. ' +
+  'If you registered recently, please check your email for the account setup link.';
+
 async function authRoutes(fastify, _options) {
   const isDev = config.app.nodeEnv === 'development';
   // Register route (stricter limit by default; relaxed only in dev for e2e tests)
@@ -72,10 +77,10 @@ async function authRoutes(fastify, _options) {
         });
 
         // Always send setup email so the user can verify their address and set a password
+        let setupEmailSent = false;
         try {
-          await PasswordResetToken.deleteStaleForUser(newUser.id);
           const tokenRecord = await PasswordResetToken.create(newUser.id, 'setup', 24);
-          await sendPasswordSetupEmail(newUser, tokenRecord.token);
+          setupEmailSent = await sendPasswordSetupEmail(newUser, tokenRecord.token);
         } catch (emailError) {
           logger.error('Failed to send setup email', { err: emailError.message });
           // Don't fail the request - user was created successfully
@@ -83,6 +88,7 @@ async function authRoutes(fastify, _options) {
 
         return reply.code(201).send({
           message: 'User registered successfully',
+          setupEmailSent,
           user: {
             id: newUser.id,
             username: newUser.username,
@@ -123,31 +129,18 @@ async function authRoutes(fastify, _options) {
       try {
         // Find user by username
         const user = await User.findByUsername(username);
-        if (!user) {
-          // Spend the same bcrypt time as a real comparison so response latency
-          // does not reveal whether the account exists.
-          await User.verifyPassword(password, DUMMY_PASSWORD_HASH);
-          return reply.code(401).send({ error: 'Invalid credentials' });
+
+        // Check the password before anything else, and always spend one bcrypt
+        // comparison: neither the answer nor its timing may reveal that an
+        // account exists, is disabled or is pending.
+        const passwordMatches = await User.verifyPassword(password, user?.password_hash || DUMMY_PASSWORD_HASH);
+        if (!user?.password_hash || !passwordMatches || user.status === 'pending') {
+          return reply.code(401).send({ error: LOGIN_FAILED_MESSAGE });
         }
 
-        // Check if user is enabled
+        // The caller has proved ownership, so it is safe to say why access is refused
         if (!user.enabled) {
-          await User.verifyPassword(password, DUMMY_PASSWORD_HASH);
           return reply.code(401).send({ error: 'Account is disabled' });
-        }
-
-        // Check if user account is pending (password not yet set)
-        if (user.status === 'pending') {
-          await User.verifyPassword(password, DUMMY_PASSWORD_HASH);
-          return reply
-            .code(401)
-            .send({ error: 'Account setup pending. Please check your email to set your password.' });
-        }
-
-        // Verify password
-        const isValid = await User.verifyPassword(password, user.password_hash);
-        if (!isValid) {
-          return reply.code(401).send({ error: 'Invalid credentials' });
         }
 
         // Generate JWT token — identity claims only, hierarchy data stays out
@@ -263,7 +256,6 @@ async function authRoutes(fastify, _options) {
 
         const user = await User.findByEmail(email);
         if (user) {
-          await PasswordResetToken.deleteStaleForUser(user.id);
           if (user.status === 'pending') {
             // Account was never activated — resend the setup link (24 h expiry, same as initial)
             const tokenRecord = await PasswordResetToken.create(user.id, 'setup', 24);

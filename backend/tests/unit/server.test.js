@@ -41,7 +41,6 @@ jest.mock('../../src/models/PasswordResetToken', () => ({
   create: jest.fn(),
   findByToken: jest.fn(),
   markUsed: jest.fn(),
-  deleteStaleForUser: jest.fn(),
   deleteExpired: jest.fn().mockResolvedValue(0),
 }));
 
@@ -74,10 +73,34 @@ describe('Server', () => {
 
   beforeAll(async () => {
     server = await buildServer();
+    server.get('/test/uncaught', async () => {
+      throw new Error('getaddrinfo ENOTFOUND db.internal');
+    });
   });
 
   afterAll(async () => {
     await server.close();
+  });
+
+  describe('uncaught route errors', () => {
+    it('hides the message of an internal error', async () => {
+      const response = await server.inject({ method: 'GET', url: '/test/uncaught' });
+
+      expect(response.statusCode).toBe(500);
+      expect(JSON.parse(response.payload)).toEqual({ error: 'Internal Server Error' });
+    });
+
+    it('keeps the message of a client error', async () => {
+      const response = await server.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { 'content-type': 'application/json' },
+        payload: '{not json',
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(JSON.parse(response.payload).message).toMatch(/json/i);
+    });
   });
 
   describe('GET /api/info', () => {

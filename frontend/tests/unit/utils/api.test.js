@@ -63,6 +63,27 @@ describe('session-expiry interceptor', () => {
     expect(onExpired).toHaveBeenCalledTimes(1);
   });
 
+  it('ignores a late 401 for the token of an earlier login', async () => {
+    const onExpired = jest.fn();
+    detach = registerSessionExpiryHandler(onExpired);
+    localStorage.setItem('token', 'new-token');
+    const url = 'http://localhost:3001/api/subjects';
+    const failWith = (token) => {
+      api.defaults.adapter = jest.fn().mockRejectedValue({
+        response: { status: 401 },
+        config: { url, headers: { Authorization: `Bearer ${token}` } },
+      });
+      return api.get(url).catch(() => {});
+    };
+
+    await failWith('old-token');
+    expect(onExpired).not.toHaveBeenCalled();
+
+    await failWith('new-token');
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    localStorage.clear();
+  });
+
   it('ignores non-401 failures', async () => {
     const onExpired = jest.fn();
     detach = registerSessionExpiryHandler(onExpired);

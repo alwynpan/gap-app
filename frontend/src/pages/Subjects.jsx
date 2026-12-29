@@ -206,6 +206,10 @@ function Subjects() {
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
+                        // Keys pressed on a control inside the row belong to that control
+                        if (e.target !== e.currentTarget) {
+                          return;
+                        }
                         if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
                           e.preventDefault();
                           navigate(`/subjects/${subject.id}`);

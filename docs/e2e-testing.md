@@ -222,13 +222,15 @@ Tests the core create / edit / delete operations that only admins can perform, i
 
 Tests what an Assignment Manager can and cannot do.
 
-| Test                                           | What it verifies                                                                                       |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| can navigate to /users page                    | AM sees the Manage Users page                                                                          |
-| cannot see the Create User button              | Create User is hidden from AMs                                                                         |
-| cannot see the Delete User button              | Delete User is hidden from AMs                                                                         |
-| cannot access /users — redirected to dashboard | The users list is admin-only                                                                           |
-| can assign a user to a group                   | AM can open the Assign Group modal, select a group, and save; the group name appears in the user's row |
+| Test                                                                      | What it verifies                                                |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| cannot open /users — redirected to dashboard                              | The users list is admin-only                                    |
+| cannot open /users/import — redirected to dashboard                       | The import wizard is admin-only                                 |
+| /groups redirects to /subjects for an assignment manager                  | The old groups URL leads to the subjects list                   |
+| sees the Members section on a managed subject page                        | The subject page lists its members                              |
+| can suspend and re-enable a member from the subject page                  | Member suspension works in both directions                      |
+| can create a user in the managed subject via the Members section          | An AM adds users from the subject page                          |
+| can assign a member to a group via the Members section Assign Group modal | The group is chosen in the modal and a success message is shown |
 
 ---
 
@@ -334,10 +336,10 @@ Tests bulk group creation, enable/disable toggle, member limits, CSV export, and
 
 **Import (CSV wizard)**
 
-| Test                                                             | What it verifies                                                                                                                                          |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| import group mappings wizard: upload CSV, preview, and import    | Uploading a valid CSV advances to the Preview step showing the row as "Ready"; clicking Import → Confirm completes the import and shows "Import Complete" |
-| import group mappings shows "Group not found" for unknown groups | A CSV row referencing a non-existent group shows "Group not found" in the preview                                                                         |
+| Test                                                             | What it verifies                                                                                                                                                            |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| import group mappings wizard: upload CSV, preview, and import    | Uploading a valid CSV advances to the Preview step showing the row as "Ready"; clicking Import → Confirm completes the import, shows a count of 1, and stores the placement |
+| import group mappings shows "Group not found" for unknown groups | A CSV row referencing a non-existent group shows "Group not found" in the preview                                                                                           |
 
 ---
 
@@ -380,11 +382,11 @@ Tests bulk actions in the Users and Groups tables.
 
 **Bulk Operations — Users**
 
-| Test                                               | What it verifies                                                                                                                                                                 |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| admin can bulk delete multiple users               | Selecting two users and clicking Delete (2) → confirming removes both from the list                                                                                              |
-| Delete button only appears when users are selected | The bulk Delete button is absent before any selection and appears after checking a row                                                                                           |
-| admin can send setup emails to pending users       | Creating a pending user (without the send-email checkbox) causes a "Send Setup Emails (1)" button to appear; clicking it → confirming sends the emails and shows a success toast |
+| Test                                                        | What it verifies                                                                                                                                                                    |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| admin can bulk delete multiple users                        | Selecting two users and clicking Delete (2) → confirming removes both from the list                                                                                                 |
+| Delete button only appears when users are selected          | The bulk Delete button is absent before any selection and appears after checking a row                                                                                              |
+| admin sends setup emails and sees the real delivery outcome | A pending user makes the "Send Setup Emails (1)" button appear; after confirmation the page reports the failure, because no SMTP server is configured, and shows no success message |
 
 **Bulk Operations — Groups**
 
@@ -488,9 +490,8 @@ These directories are git-ignored (`tests/artifacts/`, `tests/playwright-report/
 
 ## Out-of-Scope Flows
 
-**Registration** (`/register`) is intentionally not covered. The registration feature is disabled in most deployments
-(controlled by a `registrationEnabled` config flag) and is off by default in the test environment. Tests for it would
-require enabling the flag per-test and would not reflect the standard deployment posture.
+**Email delivery** is not covered. The test environment has no SMTP server, so the tests check that the app reports the
+setup email as not sent. To continue the registration flow, the tests create the setup token directly in the database.
 
 ## CI
 

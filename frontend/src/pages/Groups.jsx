@@ -12,7 +12,7 @@ import { downloadCsv } from '../utils/csv.js';
 import { API_BASE } from '../config.js';
 import Modal from '../components/Modal.jsx';
 
-function Groups() {
+function AssignmentGroups() {
   const { subjectId, assignmentId } = useParams();
   const { isAdmin, user } = useAuth();
   // Admins manage everything; AMs manage only the assignments listed on their profile.
@@ -466,7 +466,9 @@ function Groups() {
   // currently expanded group are excluded client-side; membership in another
   // group of this assignment is enforced by the backend (409 surfaces above).
   const availableForGroup = () =>
-    subjectUsers.filter((u) => !groupMembers.some((m) => m.id === u.id) && u.role_name === 'user');
+    subjectUsers.filter(
+      (u) => !groupMembers.some((m) => m.id === u.id) && u.role_name === 'user' && u.membership_enabled !== false
+    );
 
   // ── Search ──────────────────────────────────────────────────────────────
   const [searchTerm, setSearchTerm] = useState('');
@@ -518,6 +520,10 @@ function Groups() {
                 tabIndex={0}
                 aria-expanded={isExpanded}
                 onKeyDown={(e) => {
+                  // Keys pressed on a control inside the row belong to that control
+                  if (e.target !== e.currentTarget) {
+                    return;
+                  }
                   if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
                     e.preventDefault();
                     handleExpandGroup(group.id);
@@ -775,15 +781,15 @@ function Groups() {
                   Delete ({selectedIds.size})
                 </button>
               )}
-              <button
-                onClick={handleExportMappings}
-                disabled={exporting}
-                className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors text-sm disabled:opacity-50"
-              >
-                {exporting ? 'Exporting...' : 'Export Mappings'}
-              </button>
               {canManage && (
                 <>
+                  <button
+                    onClick={handleExportMappings}
+                    disabled={exporting}
+                    className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors text-sm disabled:opacity-50"
+                  >
+                    {exporting ? 'Exporting...' : 'Export Mappings'}
+                  </button>
                   <Link
                     to={`/groups/import?subjectId=${subjectId}&assignmentId=${assignmentId}`}
                     className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors text-sm"
@@ -1124,6 +1130,12 @@ function Groups() {
       )}
     </div>
   );
+}
+
+/** Remount per assignment, so no state or late response from one assignment can act on another. */
+function Groups() {
+  const { assignmentId } = useParams();
+  return <AssignmentGroups key={assignmentId} />;
 }
 
 export default Groups;

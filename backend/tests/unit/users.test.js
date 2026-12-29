@@ -9,7 +9,6 @@ jest.mock('../../src/models/PasswordResetToken', () => ({
   create: jest.fn(),
   findByToken: jest.fn(),
   markUsed: jest.fn(),
-  deleteStaleForUser: jest.fn(),
   deleteExpired: jest.fn().mockResolvedValue(0),
 }));
 jest.mock('../../src/services/email', () => ({
@@ -45,6 +44,7 @@ describe('Users Routes', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    sendPasswordSetupEmail.mockResolvedValue(true);
   });
 
   const createMockFastify = (options = {}) => ({
@@ -399,7 +399,10 @@ describe('Users Routes', () => {
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users/:id_get']({ params: { id: '00000000-0000-4000-8000-000000000001' } }, mockReply);
+      await handlers['/users/:id_get'](
+        { params: { id: '00000000-0000-4000-8000-000000000001' }, user: { id: 'admin-id', role: 'admin' } },
+        mockReply
+      );
       expect(User.findById).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001');
       expect(Subject.findForUser).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001');
       expect(UserGroup.findMembershipsForUser).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001');
@@ -1114,6 +1117,72 @@ describe('Users Routes', () => {
           warning: 'User created but group placement failed: Group is full',
         })
       );
+    });
+
+    it.each([
+      ['SMTP is not configured', () => Promise.resolve(false)],
+      ['the mail server fails', () => Promise.reject(new Error('SMTP down'))],
+    ])('returns 201 with a warning when the setup email is not sent because %s', async (_case, send) => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      User.create.mockResolvedValue({ id: 'u1', username: 'newuser', email: 'new@test.com' });
+      PasswordResetToken.create.mockResolvedValue({ token: 'tok' });
+      sendPasswordSetupEmail.mockImplementation(send);
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      await handlers['/users_post']({ user: { role: 'admin' }, body: validCreateBody }, mockReply);
+
+      expect(mockReply.code).toHaveBeenCalledWith(201);
+      expect(mockReply.send).toHaveBeenCalledWith(
+        expect.objectContaining({ warning: 'User created but the setup email was not sent' })
+      );
+    });
+
+    it('does not expose an internal error message in the placement warning', async () => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID });
+      Group.findById.mockResolvedValue({ id: GROUP_ID, assignment_id: ASSIGNMENT_ID });
+      User.create.mockResolvedValue({ id: 'u1', username: 'newuser', email: 'new@test.com' });
+      PasswordResetToken.create.mockResolvedValue({ token: 'tok' });
+      UserGroup.assignUserToGroup.mockRejectedValue(new Error('connect ECONNREFUSED db.internal:5432'));
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      await handlers['/users_post'](
+        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        mockReply
+      );
+
+      const { warning } = mockReply.send.mock.calls[0][0];
+      expect(warning).toContain('group placement failed');
+      expect(warning).not.toContain('db.internal');
+    });
+
+    it('reports both a failed group placement and an unsent setup email', async () => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID });
+      Group.findById.mockResolvedValue({ id: GROUP_ID, assignment_id: ASSIGNMENT_ID });
+      User.create.mockResolvedValue({ id: 'u1', username: 'newuser', email: 'new@test.com' });
+      PasswordResetToken.create.mockResolvedValue({ token: 'tok' });
+      UserGroup.assignUserToGroup.mockRejectedValue(Object.assign(new Error('Group is full'), { statusCode: 409 }));
+      sendPasswordSetupEmail.mockResolvedValue(false);
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      await handlers['/users_post'](
+        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        mockReply
+      );
+
+      const { warning } = mockReply.send.mock.calls[0][0];
+      expect(warning).toContain('group placement failed: Group is full');
+      expect(warning).toContain('setup email was not sent');
     });
 
     it('creates assignment manager with assignmentIds and calls Assignment.addManagers', async () => {
@@ -3093,7 +3162,7 @@ describe('Users Routes', () => {
         ),
         mockReply
       );
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [], emailErrors: [] });
     });
 
     it('does not check subject management for admin callers', async () => {
@@ -3111,7 +3180,7 @@ describe('Users Routes', () => {
         mockReply
       );
       expect(Assignment.managesAnyInSubject).not.toHaveBeenCalled();
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [], emailErrors: [] });
     });
 
     it('enrols created and overwritten users in the subject with a single addUsers call', async () => {
@@ -3145,7 +3214,7 @@ describe('Users Routes', () => {
 
       expect(Subject.addUsers).toHaveBeenCalledTimes(1);
       expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['u-new', 'u-existing']);
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 2, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 2, skipped: 0, errors: [], emailErrors: [] });
     });
 
     it('does not enrol users when nothing was imported', async () => {
@@ -3174,7 +3243,7 @@ describe('Users Routes', () => {
       );
 
       expect(Subject.addUsers).not.toHaveBeenCalled();
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 0, skipped: 1, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 0, skipped: 1, errors: [], emailErrors: [] });
     });
 
     it('rejects unauthenticated request', async () => {
@@ -3245,7 +3314,7 @@ describe('Users Routes', () => {
         expect.objectContaining({ username: 'newuser', email: 'new@test.com', password: null })
       );
       expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['00000000-0000-4000-8000-000000000002']);
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [], emailErrors: [] });
     });
 
     it('performs exactly 3 batch DB queries for a valid import', async () => {
@@ -3273,7 +3342,7 @@ describe('Users Routes', () => {
       expect(User.findByEmails).toHaveBeenCalledTimes(1);
       expect(User.findByStudentIds).toHaveBeenCalledTimes(1);
       expect(User.create).toHaveBeenCalledTimes(2);
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 2, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 2, skipped: 0, errors: [], emailErrors: [] });
     });
 
     it('sends setup email when sendSetupEmail is true', async () => {
@@ -3282,7 +3351,6 @@ describe('Users Routes', () => {
       Role.findByName.mockResolvedValue({ id: 'r1', name: 'user' });
       const newUser = { id: 'u2', username: 'newuser', email: 'new@test.com' };
       User.create.mockResolvedValue(newUser);
-      PasswordResetToken.deleteStaleForUser.mockResolvedValue();
       PasswordResetToken.create.mockResolvedValue({ token: 'rawtoken123' });
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
@@ -3296,10 +3364,47 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(PasswordResetToken.deleteStaleForUser).toHaveBeenCalledWith('u2');
       expect(PasswordResetToken.create).toHaveBeenCalledWith('u2', 'setup', 24);
       expect(sendPasswordSetupEmail).toHaveBeenCalledWith(newUser, 'rawtoken123');
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [], emailErrors: [] });
+    });
+
+    it('counts users as imported but lists each setup email that was not sent', async () => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      Role.findByName.mockResolvedValue({ id: 'r1', name: 'user' });
+      User.create.mockImplementation(({ username, email }) => Promise.resolve({ id: username, username, email }));
+      PasswordResetToken.create.mockResolvedValue({ token: 'tok' });
+      sendPasswordSetupEmail
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false)
+        .mockRejectedValueOnce(new Error('SMTP down'));
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+
+      await handlers['/users/import_post'](
+        makeImportRequest({
+          users: ['sent', 'nosmtp', 'failed'].map((username) => ({
+            username,
+            email: `${username}@test.com`,
+            firstName: 'A',
+            lastName: 'B',
+          })),
+          sendSetupEmail: true,
+        }),
+        mockReply
+      );
+
+      expect(mockReply.send).toHaveBeenCalledWith({
+        imported: 3,
+        skipped: 0,
+        errors: [],
+        emailErrors: [
+          { row: 2, identifier: 'nosmtp', reason: 'Email not sent: SMTP is not configured' },
+          { row: 3, identifier: 'failed', reason: 'Failed to send email' },
+        ],
+      });
     });
 
     it('does not send setup email by default', async () => {
@@ -3347,7 +3452,7 @@ describe('Users Routes', () => {
       );
 
       expect(User.create).not.toHaveBeenCalled();
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 0, skipped: 1, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 0, skipped: 1, errors: [], emailErrors: [] });
     });
 
     it('overwrites existing user when conflictAction is overwrite', async () => {
@@ -3380,7 +3485,7 @@ describe('Users Routes', () => {
         '00000000-0000-4000-8000-000000000002',
         expect.objectContaining({ email: 'new@test.com', firstName: 'Ex', lastName: 'User' })
       );
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [], emailErrors: [] });
     });
 
     it('clears studentId when not mapped in CSV during overwrite', async () => {
@@ -3479,6 +3584,7 @@ describe('Users Routes', () => {
       expect(User.update).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 0,
+        emailErrors: [],
         skipped: 0,
         errors: [
           {
@@ -3507,6 +3613,7 @@ describe('Users Routes', () => {
 
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 0,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 1, identifier: 'nomail', reason: 'Missing or invalid required fields' }],
       });
@@ -3529,6 +3636,7 @@ describe('Users Routes', () => {
 
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 0,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 1, identifier: 'noname', reason: 'Missing or invalid required fields' }],
       });
@@ -3551,7 +3659,7 @@ describe('Users Routes', () => {
       );
 
       expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ firstName: 'Alice', lastName: '-' }));
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [], emailErrors: [] });
     });
 
     it('imports user with only lastName and defaults firstName to "-"', async () => {
@@ -3571,7 +3679,7 @@ describe('Users Routes', () => {
       );
 
       expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ firstName: '-', lastName: 'Smith' }));
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [], emailErrors: [] });
     });
 
     it('catches within-batch duplicate email via map-sync after create', async () => {
@@ -3598,6 +3706,7 @@ describe('Users Routes', () => {
       expect(User.create).toHaveBeenCalledTimes(1);
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 2, identifier: 'bob', reason: 'Email already in use by another user' }],
       });
@@ -3625,6 +3734,7 @@ describe('Users Routes', () => {
       expect(User.create).toHaveBeenCalledTimes(1);
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 2, identifier: 'bob', reason: 'Student ID already in use by another user' }],
       });
@@ -3656,6 +3766,7 @@ describe('Users Routes', () => {
       expect(User.create).toHaveBeenCalledTimes(1);
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 2, identifier: 'bob', reason: 'Email already in use by another user' }],
       });
@@ -3723,6 +3834,7 @@ describe('Users Routes', () => {
       expect(User.create).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 2, identifier: 'newcomer', reason: 'Email already in use by another user' }],
       });
@@ -3746,6 +3858,7 @@ describe('Users Routes', () => {
 
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 0,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 1, identifier: 'baduser', reason: 'Processing failed' }],
       });
@@ -3784,6 +3897,7 @@ describe('Users Routes', () => {
 
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
+        emailErrors: [],
         skipped: 1,
         errors: [{ row: 3, identifier: 'incomplete', reason: 'Missing or invalid required fields' }],
       });
@@ -3842,6 +3956,7 @@ describe('Users Routes', () => {
       expect(User.create).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 0,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 1, identifier: 'newuser', reason: 'Email already in use by another user' }],
       });
@@ -3868,6 +3983,7 @@ describe('Users Routes', () => {
       expect(User.create).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 0,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 1, identifier: 'newuser', reason: 'Student ID already in use by another user' }],
       });
@@ -3902,6 +4018,7 @@ describe('Users Routes', () => {
       expect(User.update).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 0,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 1, identifier: 'existing', reason: 'Email already in use by another user' }],
       });
@@ -3935,7 +4052,7 @@ describe('Users Routes', () => {
       );
 
       expect(User.update).toHaveBeenCalled();
-      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [] });
+      expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: 0, errors: [], emailErrors: [] });
     });
 
     it('errors when overwrite student ID conflicts with a different existing user', async () => {
@@ -3967,6 +4084,7 @@ describe('Users Routes', () => {
       expect(User.update).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 0,
+        emailErrors: [],
         skipped: 0,
         errors: [{ row: 1, identifier: 'existing', reason: 'Student ID already in use by another user' }],
       });
@@ -4022,7 +4140,6 @@ describe('Users Routes', () => {
         { id: 'u2', username: 'pending2', status: 'pending' },
       ];
       User.findAll.mockResolvedValue(pendingUsers);
-      PasswordResetToken.deleteStaleForUser.mockResolvedValue();
       PasswordResetToken.create.mockResolvedValue({ token: 'tok123' });
       sendPasswordSetupEmail.mockResolvedValue(true);
       const usersRoutes = require('../../src/routes/users');
@@ -4045,7 +4162,6 @@ describe('Users Routes', () => {
         { id: uid1, username: 'pending1', status: 'pending' },
         { id: uid2, username: 'active1', status: 'active' },
       ]);
-      PasswordResetToken.deleteStaleForUser.mockResolvedValue();
       PasswordResetToken.create.mockResolvedValue({ token: 'tok123' });
       sendPasswordSetupEmail.mockResolvedValue(true);
       const usersRoutes = require('../../src/routes/users');
@@ -4068,7 +4184,6 @@ describe('Users Routes', () => {
       const handlers = captureHandlers(mockFastify);
       const pendingUsers = [{ id: 'u1', username: 'pending1', status: 'pending' }];
       User.findAll.mockResolvedValue(pendingUsers);
-      PasswordResetToken.deleteStaleForUser.mockResolvedValue();
       PasswordResetToken.create.mockResolvedValue({ token: 'tok123' });
       sendPasswordSetupEmail.mockRejectedValue(new Error('SMTP down'));
       const usersRoutes = require('../../src/routes/users');
@@ -4106,7 +4221,6 @@ describe('Users Routes', () => {
       Subject.findForUsers.mockResolvedValue([
         { user_id: uid1, id: SUBJECT_ID, name: 'Subject A', membership_enabled: false },
       ]);
-      PasswordResetToken.deleteStaleForUser.mockResolvedValue();
       PasswordResetToken.create.mockResolvedValue({ token: 'tok123' });
       sendPasswordSetupEmail.mockResolvedValue(true);
       const usersRoutes = require('../../src/routes/users');
@@ -4168,7 +4282,6 @@ describe('Users Routes', () => {
         { user_id: uid1, id: SUBJECT_ID, name: 'Subject A', membership_enabled: true },
         { user_id: uid2, id: SUBJECT_ID_2, name: 'Subject B', membership_enabled: true },
       ]);
-      PasswordResetToken.deleteStaleForUser.mockResolvedValue();
       PasswordResetToken.create.mockResolvedValue({ token: 'tok123' });
       sendPasswordSetupEmail.mockResolvedValue(true);
       const usersRoutes = require('../../src/routes/users');
@@ -4194,7 +4307,6 @@ describe('Users Routes', () => {
       const handlers = captureHandlers(mockFastify);
       const pendingUsers = [{ id: 'u1', username: 'pending1', status: 'pending' }];
       User.findAll.mockResolvedValue(pendingUsers);
-      PasswordResetToken.deleteStaleForUser.mockResolvedValue();
       PasswordResetToken.create.mockResolvedValue({ token: 'tok123' });
       sendPasswordSetupEmail.mockResolvedValue(true);
       const usersRoutes = require('../../src/routes/users');

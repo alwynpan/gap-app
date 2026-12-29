@@ -165,6 +165,11 @@ class Assignment {
     try {
       await client.query('BEGIN');
 
+      // Without this lock two replacements can both delete before either
+      // inserts, which leaves the union of both sets.
+      await client.query('SELECT 1 FROM assignments WHERE id = $1 FOR UPDATE', [assignmentId]);
+      // Lock the users before the manager rows, in the order a user deletion takes.
+      await client.query('SELECT 1 FROM users WHERE id = ANY($1) ORDER BY id FOR KEY SHARE', [userIds || []]);
       await client.query('DELETE FROM assignment_managers WHERE assignment_id = $1', [assignmentId]);
 
       if (userIds && userIds.length > 0) {
@@ -196,13 +201,25 @@ class Assignment {
     if (!assignmentIds || assignmentIds.length === 0) {
       return 0;
     }
-    const result = await pool.query(
-      `INSERT INTO assignment_managers (user_id, assignment_id)
-       SELECT $1, unnest($2::uuid[])
-       ON CONFLICT (user_id, assignment_id) DO NOTHING`,
-      [userId, assignmentIds]
-    );
-    return result.rowCount;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Same order as setManagers: assignments before manager rows.
+      await client.query('SELECT 1 FROM assignments WHERE id = ANY($1) ORDER BY id FOR KEY SHARE', [assignmentIds]);
+      const result = await client.query(
+        `INSERT INTO assignment_managers (user_id, assignment_id)
+         SELECT $1, id FROM unnest($2::uuid[]) AS id ORDER BY id
+         ON CONFLICT (user_id, assignment_id) DO NOTHING`,
+        [userId, assignmentIds]
+      );
+      await client.query('COMMIT');
+      return result.rowCount;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   /**

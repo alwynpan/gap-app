@@ -26,7 +26,6 @@ jest.mock('../../src/models/PasswordResetToken', () => ({
   findByToken: jest.fn(),
   redeem: jest.fn(),
   markUsed: jest.fn(),
-  deleteStaleForUser: jest.fn(),
   deleteExpired: jest.fn().mockResolvedValue(0),
 }));
 
@@ -71,6 +70,10 @@ const UserGroup = require('../../src/models/UserGroup');
 const PasswordResetToken = require('../../src/models/PasswordResetToken');
 const { sendPasswordResetEmail } = require('../../src/services/email');
 const config = require('../../src/config/index');
+
+const LOGIN_FAILED_MESSAGE =
+  'Invalid credentials, or your account is disabled or not yet activated. ' +
+  'If you registered recently, please check your email for the account setup link.';
 
 describe('Auth Routes', () => {
   const SUBJECT_ID = '30000000-0000-4000-8000-000000000001';
@@ -320,6 +323,7 @@ describe('Auth Routes', () => {
       PasswordResetToken.create.mockResolvedValue({ token: 'setup-token' });
 
       const { sendPasswordSetupEmail } = require('../../src/services/email');
+      sendPasswordSetupEmail.mockResolvedValue(true);
 
       const authRoutes = require('../../src/routes/auth');
       authRoutes(mockFastify, {});
@@ -342,6 +346,7 @@ describe('Auth Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(201);
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'User registered successfully',
+        setupEmailSent: true,
         user: {
           id: '00000000-0000-4000-8000-000000000001',
           username: 'newuser',
@@ -349,6 +354,26 @@ describe('Auth Routes', () => {
           studentId: 'S123',
         },
       });
+    });
+
+    it.each([
+      ['SMTP is not configured', () => Promise.resolve(false)],
+      ['the mail server fails', () => Promise.reject(new Error('SMTP down'))],
+    ])('registers the user but reports the setup email as not sent when %s', async (_case, send) => {
+      User.findByUsername.mockResolvedValue(null);
+      User.findByEmail.mockResolvedValue(null);
+      Role.findByName.mockResolvedValue({ id: '20000000-0000-4000-8000-000000000003', name: 'user' });
+      User.create.mockResolvedValue({ id: 'u1', username: 'newuser', email: 'new@test.com' });
+      PasswordResetToken.create.mockResolvedValue({ token: 'setup-token' });
+      const { sendPasswordSetupEmail } = require('../../src/services/email');
+      sendPasswordSetupEmail.mockImplementation(send);
+
+      const authRoutes = require('../../src/routes/auth');
+      authRoutes(mockFastify, {});
+      await capturedHandlers['/auth/register']({ body: validRegisterBody }, mockReply);
+
+      expect(mockReply.code).toHaveBeenCalledWith(201);
+      expect(mockReply.send).toHaveBeenCalledWith(expect.objectContaining({ setupEmailSent: false }));
     });
 
     it('rejects registration with admin role', async () => {
@@ -448,16 +473,18 @@ describe('Auth Routes', () => {
       await capturedHandlers['/auth/login']({ body: { username: 'nonexistent', password: 'password123' } }, mockReply);
 
       expect(mockReply.code).toHaveBeenCalledWith(401);
-      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid credentials' });
+      expect(mockReply.send).toHaveBeenCalledWith({ error: LOGIN_FAILED_MESSAGE });
     });
 
-    it('rejects when user is disabled', async () => {
+    it('says the account is disabled once the password is correct', async () => {
       User.findByUsername.mockResolvedValue({
         id: '00000000-0000-4000-8000-000000000001',
         username: 'test',
         enabled: false,
         password_hash: 'hash',
       });
+
+      User.verifyPassword.mockResolvedValue(true);
 
       const authRoutes = require('../../src/routes/auth');
       authRoutes(mockFastify, {});
@@ -468,24 +495,25 @@ describe('Auth Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Account is disabled' });
     });
 
-    it('rejects when user status is pending', async () => {
-      User.findByUsername.mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        username: 'test',
-        enabled: true,
-        status: 'pending',
-        password_hash: null,
-      });
+    // A specific message before the password is proved would confirm that the account exists.
+    it.each([
+      ['the user does not exist', null],
+      ['the account is disabled', { id: 'u1', username: 'test', enabled: false, password_hash: 'hash' }],
+      ['the account is pending', { id: 'u1', username: 'test', enabled: true, status: 'pending', password_hash: null }],
+      ['only the password is wrong', { id: 'u1', username: 'test', enabled: true, password_hash: 'hash' }],
+    ])('gives the same answer after one password check when %s', async (_case, account) => {
+      User.findByUsername.mockResolvedValue(account);
+      User.verifyPassword.mockResolvedValue(false);
 
       const authRoutes = require('../../src/routes/auth');
       authRoutes(mockFastify, {});
 
-      await capturedHandlers['/auth/login']({ body: { username: 'test', password: 'password123' } }, mockReply);
+      await capturedHandlers['/auth/login']({ body: { username: 'test', password: 'wrongpassword' } }, mockReply);
 
+      expect(User.verifyPassword).toHaveBeenCalledTimes(1);
+      expect(User.verifyPassword).toHaveBeenCalledWith('wrongpassword', expect.any(String));
       expect(mockReply.code).toHaveBeenCalledWith(401);
-      expect(mockReply.send).toHaveBeenCalledWith(
-        expect.objectContaining({ error: expect.stringContaining('pending') })
-      );
+      expect(mockReply.send).toHaveBeenCalledWith({ error: LOGIN_FAILED_MESSAGE });
     });
 
     it('rejects when password is incorrect', async () => {
@@ -507,7 +535,7 @@ describe('Auth Routes', () => {
 
       expect(User.verifyPassword).toHaveBeenCalledWith('wrongpassword', 'hash');
       expect(mockReply.code).toHaveBeenCalledWith(401);
-      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid credentials' });
+      expect(mockReply.send).toHaveBeenCalledWith({ error: LOGIN_FAILED_MESSAGE });
     });
 
     it('successfully logs in user with subjects and memberships and no group claims in the JWT', async () => {
@@ -840,14 +868,12 @@ describe('Auth Routes', () => {
         status: 'active',
       };
       User.findByEmail.mockResolvedValue(mockUser);
-      PasswordResetToken.deleteStaleForUser.mockResolvedValue();
       PasswordResetToken.create.mockResolvedValue({ token: 'resettoken123', id: 't1' });
       sendPasswordResetEmail.mockResolvedValue();
 
       await capturedHandlers['/auth/forgot-password']({ body: { email: 'user@test.com' } }, mockReply);
 
       expect(User.findByEmail).toHaveBeenCalledWith('user@test.com');
-      expect(PasswordResetToken.deleteStaleForUser).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001');
       expect(PasswordResetToken.create).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'reset', 1);
       expect(sendPasswordResetEmail).toHaveBeenCalledWith(mockUser, 'resettoken123');
       expect(mockReply.send).toHaveBeenCalledWith({
@@ -881,7 +907,6 @@ describe('Auth Routes', () => {
         status: 'pending',
       };
       User.findByEmail.mockResolvedValue(pendingUser);
-      PasswordResetToken.deleteStaleForUser.mockResolvedValue();
       PasswordResetToken.create.mockResolvedValue({ token: 'setuptoken123', id: 't2' });
       sendPasswordSetupEmail.mockResolvedValue();
 

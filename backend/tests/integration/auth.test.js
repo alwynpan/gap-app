@@ -15,6 +15,10 @@ const {
 } = require('./helpers/db');
 const config = require('../../src/config/index');
 
+const LOGIN_FAILED_MESSAGE =
+  'Invalid credentials, or your account is disabled or not yet activated. ' +
+  'If you registered recently, please check your email for the account setup link.';
+
 let app;
 let adminToken;
 
@@ -116,7 +120,7 @@ describe('POST /api/auth/login', () => {
       payload: { username: 'admin', password: 'wrongpass' },
     });
     expect(res.statusCode).toBe(401);
-    expect(JSON.parse(res.body).error).toBe('Invalid credentials');
+    expect(JSON.parse(res.body).error).toBe(LOGIN_FAILED_MESSAGE);
   });
 
   it('returns 401 for unknown username', async () => {
@@ -189,6 +193,14 @@ describe('POST /api/auth/login', () => {
     });
     expect(res.statusCode).toBe(401);
     expect(JSON.parse(res.body).error).toMatch(/disabled/i);
+
+    const wrongPassword = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'disableduser', password: 'WrongPass123!' },
+    });
+    expect(wrongPassword.statusCode).toBe(401);
+    expect(JSON.parse(wrongPassword.body)).toEqual({ error: LOGIN_FAILED_MESSAGE });
   });
 
   it('returns 401 for pending user (no password set)', async () => {
@@ -214,7 +226,7 @@ describe('POST /api/auth/login', () => {
       payload: { username: 'pendinguser', password: 'anything' },
     });
     expect(res.statusCode).toBe(401);
-    expect(JSON.parse(res.body).error).toMatch(/pending/i);
+    expect(JSON.parse(res.body)).toEqual({ error: LOGIN_FAILED_MESSAGE });
   });
 });
 
@@ -236,6 +248,8 @@ describe('POST /api/auth/register', () => {
     expect(res.statusCode).toBe(201);
     const body = JSON.parse(res.body);
     expect(body.user.username).toBe('newstudent');
+    // SMTP is not configured in this suite, so the response must not claim delivery
+    expect(body.setupEmailSent).toBe(false);
   });
 
   it('returns 409 when username already exists', async () => {

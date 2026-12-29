@@ -344,6 +344,22 @@ describe('ImportUsers page', () => {
       expect(await screen.findByText('Import Complete')).toBeInTheDocument();
     });
 
+    it('lists the setup emails that were not sent on the result step', async () => {
+      api.post.mockResolvedValue({
+        data: {
+          imported: 2,
+          skipped: 0,
+          errors: [],
+          emailErrors: [{ row: 2, identifier: 'jane', reason: 'Failed to send email' }],
+        },
+      });
+      await goToPreview();
+      await chooseSubject();
+      await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+      expect(await screen.findByText('Setup emails not sent (1)')).toBeInTheDocument();
+      expect(screen.getByRole('row', { name: '2 jane Failed to send email' })).toBeInTheDocument();
+    });
+
     it('calls POST /users/import with correct payload including subjectId', async () => {
       api.post.mockResolvedValue({ data: { imported: 2, skipped: 0, errors: [] } });
       await goToPreview();

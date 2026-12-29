@@ -17,14 +17,16 @@ const SUSPEND_WARNING =
  * Lists the subject's members with per-subject suspension controls, group
  * assignment, setup emails, and (for managers) user creation. Admins can also
  * enrol existing users. All actions are gated by `canManage` (admin or an
- * assignment manager managing an assignment in this subject).
+ * assignment manager managing an assignment in this subject). Managers can place
+ * members only in the assignments listed in `managedAssignmentIds`.
  */
-function SubjectMembersSection({ subject, isAdmin, canManage }) {
+function SubjectMembersSection({ subject, isAdmin, canManage, managedAssignmentIds = [] }) {
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [warning, setWarning] = useState('');
 
   // Suspend confirmation modal — holds the member to suspend
   const [suspendModal, setSuspendModal] = useState(null);
@@ -143,8 +145,9 @@ function SubjectMembersSection({ subject, isAdmin, canManage }) {
       return;
     }
     setCreating(true);
+    setWarning('');
     try {
-      await api.post(`${API_BASE}/users`, {
+      const res = await api.post(`${API_BASE}/users`, {
         username: body.username,
         email: body.email,
         firstName: body.firstName,
@@ -154,6 +157,7 @@ function SubjectMembersSection({ subject, isAdmin, canManage }) {
         subjectIds: [subject.id],
       });
       showSuccess('User created successfully');
+      setWarning(res.data?.warning || '');
       setNewUser({ ...emptyNewUser });
       setShowCreateModal(false);
       fetchMembers();
@@ -386,6 +390,11 @@ function SubjectMembersSection({ subject, isAdmin, canManage }) {
           {success}
         </div>
       )}
+      {warning && (
+        <div className="mb-4 bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded-md text-sm">
+          {warning}
+        </div>
+      )}
 
       {renderBody()}
 
@@ -424,6 +433,7 @@ function SubjectMembersSection({ subject, isAdmin, canManage }) {
         <AssignGroupModal
           user={assignModalUser}
           subjects={[subject]}
+          allowedAssignmentIds={isAdmin ? null : managedAssignmentIds}
           onClose={() => setAssignModalUser(null)}
           onAssigned={() => {
             showSuccess('User group updated successfully');

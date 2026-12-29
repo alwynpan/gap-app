@@ -50,14 +50,14 @@ backend/
 
 | Suite                 | Tests | Focus                                                                 |
 | --------------------- | ----: | --------------------------------------------------------------------- |
-| `users.test.js`       |    78 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
+| `users.test.js`       |    81 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
 | `groups.test.js`      |    55 | Group CRUD, capacity, join/leave, per-assignment placement            |
 | `assignments.test.js` |    54 | Assignment CRUD, manager assignment, join lock, mapping import/export |
 | `subjects.test.js`    |    53 | Subject CRUD, enrolment, per-subject suspension, cascade deletion     |
 | `auth.test.js`        |    34 | Login, registration, password reset, principal revocation             |
 | `migrations.test.js`  |     8 | Legacy pre-UUID database upgrade and convergence with a fresh install |
-| `concurrency.test.js` |     6 | Overlapping group placement, suspension and admin deletion            |
-| **Total**             |   288 |                                                                       |
+| `concurrency.test.js` |    13 | Overlapping placements, admin and manager changes, password links     |
+| **Total**             |   298 |                                                                       |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
@@ -69,9 +69,9 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                                  | ✅ Wrong password → 401                                                      |
 |                                  | ✅ Unknown username → 401                                                    |
 |                                  | ✅ Missing username field → 400                                              |
-|                                  | ✅ Disabled user → 401                                                       |
-|                                  | ✅ Pending user (no password set) → 401                                      |
-| `POST /api/auth/register`        | ✅ Creates pending user when registration enabled → 201                      |
+|                                  | ✅ Disabled user → 401; the reason is given only with the correct password   |
+|                                  | ✅ Pending user (no password set) → 401 with the general message             |
+| `POST /api/auth/register`        | ✅ Creates pending user and reports that the setup email was not sent → 201  |
 |                                  | ✅ Duplicate username → 409                                                  |
 |                                  | ✅ Duplicate email → 409                                                     |
 |                                  | ✅ Attempt to register as admin → 403                                        |
@@ -91,7 +91,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ---
 
-### `users.test.js` — 78 tests
+### `users.test.js` — 81 tests
 
 | Endpoint                      | Scenario                                                             |
 | ----------------------------- | -------------------------------------------------------------------- |
@@ -105,19 +105,21 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ Invalid status filter → 400                                       |
 |                               | ✅ Combined filters (`role=user&status=active`)                      |
 | `GET /api/users/:id`          | ✅ Admin gets any user                                               |
+|                               | ✅ Assignment manager sees only data in subjects they manage         |
 |                               | ✅ User gets own profile                                             |
 |                               | ✅ User cannot get another user → 403                                |
 |                               | ✅ Non-existent user → 404                                           |
 |                               | ✅ Invalid UUID → 400                                                |
 |                               | ✅ `password_hash` not exposed                                       |
 | `POST /api/users`             | ✅ Admin creates user (pending status)                               |
+|                               | ✅ Setup email not sent → user created, response has a warning       |
 |                               | ✅ Admin creates assignment_manager                                  |
 |                               | ✅ Assignment manager cannot create admin → 403                      |
 |                               | ✅ Regular user cannot create users → 403                            |
 |                               | ✅ Duplicate username → 409                                          |
 |                               | ✅ Duplicate email → 409                                             |
 |                               | ✅ Non-existent group → 404                                          |
-|                               | ✅ Group at capacity → 400                                           |
+|                               | ✅ Group at capacity → 201 with a warning                            |
 | `PUT /api/users/:id`          | ✅ Admin updates email                                               |
 |                               | ✅ Admin disables user                                               |
 |                               | ✅ Cannot disable built-in admin → 400                               |
@@ -140,6 +142,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ Invalid UUIDs → 400                                               |
 |                               | ✅ Own ID in list → 400                                              |
 | `POST /api/users/import`      | ✅ Admin imports new users                                           |
+|                               | ✅ Setup emails not sent → users imported, listed in `emailErrors`   |
 |                               | ✅ Skip existing (conflictAction=skip)                               |
 |                               | ✅ Overwrite existing (conflictAction=overwrite)                     |
 |                               | ✅ Cannot overwrite admin account                                    |
@@ -152,54 +155,55 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ### `groups.test.js` — 55 tests
 
-| Endpoint                           | Scenario                                    |
-| ---------------------------------- | ------------------------------------------- |
-| `GET /api/groups`                  | ✅ Authenticated user can list groups       |
-|                                    | ✅ No token → 401                           |
-| `GET /api/groups/enabled`          | ✅ Returns only enabled groups              |
-| `GET /api/groups/:id`              | ✅ Returns group with member list           |
-|                                    | ✅ Non-existent → 404                       |
-|                                    | ✅ Invalid UUID → 400                       |
-| `POST /api/groups`                 | ✅ Admin creates group                      |
-|                                    | ✅ Admin creates group with maxMembers      |
-|                                    | ✅ Admin creates disabled group             |
-|                                    | ✅ Duplicate name → 409                     |
-|                                    | ✅ Assignment manager → 403                 |
-|                                    | ✅ Missing name → 400                       |
-| `POST /api/groups/bulk`            | ✅ Admin bulk creates groups                |
-|                                    | ✅ Empty array → 400                        |
-|                                    | ✅ Duplicate names within batch → 400       |
-|                                    | ✅ Name conflicts with existing group → 409 |
-|                                    | ✅ Regular user → 403                       |
-| `PUT /api/groups/:id`              | ✅ Admin updates group name                 |
-|                                    | ✅ Admin disables group                     |
-|                                    | ✅ maxMembers below current count → 400     |
-|                                    | ✅ Non-existent → 404                       |
-|                                    | ✅ Assignment manager → 403                 |
-| `DELETE /api/groups/:id`           | ✅ Admin deletes group                      |
-|                                    | ✅ Non-existent → 404                       |
-|                                    | ✅ Regular user → 403                       |
-| `DELETE /api/groups/bulk`          | ✅ Admin bulk deletes groups                |
-|                                    | ✅ Empty ids → 400                          |
-|                                    | ✅ Invalid UUIDs → 400                      |
-| `POST /api/groups/:id/join`        | ✅ User joins enabled group                 |
-|                                    | ✅ Disabled group → 400                     |
-|                                    | ✅ Already in a group → 400                 |
-|                                    | ✅ Group at capacity → 409                  |
-|                                    | ✅ Non-existent group → 404                 |
-|                                    | ✅ No token → 401                           |
-| `POST /api/groups/:id/leave`       | ✅ User leaves group                        |
-|                                    | ✅ Not a member → 400                       |
-| `POST /api/groups/import-mappings` | ✅ Admin imports user-group mappings        |
-|                                    | ✅ User not found → skipped                 |
-|                                    | ✅ Group not found → skipped                |
-|                                    | ✅ Admin user in mapping → skipped          |
-|                                    | ✅ Empty rows → 400                         |
-|                                    | ✅ Regular user → 403                       |
-| `GET /api/groups/export-mappings`  | ✅ Admin exports mappings                   |
-|                                    | ✅ Assignment manager can export            |
-|                                    | ✅ Empty mappings → `{ mappings: [] }`      |
-|                                    | ✅ Regular user → 403                       |
+| Endpoint                     | Scenario                                                       |
+| ---------------------------- | -------------------------------------------------------------- |
+| `GET /api/groups/:id`        | ✅ Subject member gets the group with its member list          |
+|                              | ✅ Admin and managing AM can view                              |
+|                              | ✅ Non-member and non-managing AM → 403                        |
+|                              | ✅ Non-existent → 404                                          |
+|                              | ✅ Invalid UUID → 400                                          |
+| `POST /api/groups`           | ✅ Admin creates a group, with maxMembers and disabled state   |
+|                              | ✅ Managing AM creates a group; other AM → 403                 |
+|                              | ✅ Regular user → 403                                          |
+|                              | ✅ Duplicate name in the assignment → 409                      |
+|                              | ✅ Same name in another assignment is allowed                  |
+|                              | ✅ Missing name or assignmentId → 400                          |
+|                              | ✅ Unknown assignment → 404                                    |
+| `POST /api/groups/bulk`      | ✅ Admin and managing AM bulk create; other AM → 403           |
+|                              | ✅ Empty array → 400                                           |
+|                              | ✅ Duplicate names within batch → 400                          |
+|                              | ✅ Name conflicts with existing group → 409                    |
+|                              | ✅ Regular user → 403                                          |
+| `PUT /api/groups/:id`        | ✅ Admin updates name and enabled state                        |
+|                              | ✅ Managing AM can update; other AM → 403                      |
+|                              | ✅ Rename to an existing name → 409                            |
+|                              | ✅ maxMembers below current count → 400; equal is allowed      |
+|                              | ✅ Non-existent → 404                                          |
+| `DELETE /api/groups/:id`     | ✅ Admin deletes; memberships cascade, users survive           |
+|                              | ✅ Managing AM can delete; other AM → 403                      |
+|                              | ✅ Non-existent → 404                                          |
+|                              | ✅ Regular user → 403                                          |
+| `DELETE /api/groups/bulk`    | ✅ Admin and managing AM bulk delete                           |
+|                              | ✅ AM list with a group of an unmanaged assignment → 403       |
+|                              | ✅ Empty ids or invalid UUIDs → 400                            |
+|                              | ✅ Regular user → 403                                          |
+| `POST /api/groups/:id/join`  | ✅ Subject member joins an enabled group                       |
+|                              | ✅ Non-member of the subject → 403                             |
+|                              | ✅ Account disabled after login → 401                          |
+|                              | ✅ Disabled group → 400                                        |
+|                              | ✅ Already in a group of the same assignment → 409             |
+|                              | ✅ One group in each of two assignments is allowed             |
+|                              | ✅ Group at capacity → 409                                     |
+|                              | ✅ Non-existent group → 404                                    |
+|                              | ✅ No token → 401; invalid UUID → 400                          |
+|                              | ✅ Locked assignment blocks users and AMs of other assignments |
+| `POST /api/groups/:id/leave` | ✅ User leaves group                                           |
+|                              | ✅ Not a member of this group → 400                            |
+|                              | ✅ Account disabled after login → 401                          |
+|                              | ✅ Locked assignment → 403                                     |
+|                              | ✅ Invalid UUID → 400                                          |
+| `PUT /api/users/:id/group`   | ✅ Target user outside the subject → 403, also for admins      |
+|                              | ✅ Admin moves a user to another group of the assignment       |
 
 ---
 

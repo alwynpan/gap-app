@@ -11,7 +11,8 @@ function normalizeBcryptRounds(value) {
 
 const BCRYPT_ROUNDS = normalizeBcryptRounds(process.env.BCRYPT_ROUNDS || '12');
 
-// Arbitrary fixed key so all admin-deletion transactions serialize on one lock.
+// Arbitrary fixed key so every transaction that can remove an enabled admin
+// serializes on one lock.
 const ADMIN_INVARIANT_LOCK = 848223001;
 
 class User {
@@ -207,6 +208,11 @@ class User {
     return result.rows[0];
   }
 
+  /**
+   * Update a user, refusing to disable or demote the last enabled admin.
+   *
+   * @throws {Error} statusCode 400 when no enabled admin would remain.
+   */
   static async update(id, updates) {
     const setClauses = [];
     const values = [];
@@ -240,12 +246,38 @@ class User {
     setClauses.push('updated_at = CURRENT_TIMESTAMP');
     values.push(id);
 
-    const result = await pool.query(
-      `UPDATE users SET ${setClauses.join(', ')} WHERE id = $${paramIndex}
-       RETURNING id, username, email, first_name, last_name, student_id, enabled, status, created_at, updated_at, role_id`,
-      values
-    );
-    return result.rows[0] || null;
+    const sql = `UPDATE users SET ${setClauses.join(', ')} WHERE id = $${paramIndex}
+       RETURNING id, username, email, first_name, last_name, student_id, enabled, status, created_at, updated_at, role_id`;
+
+    const canRemoveAdmin = updates.enabled === false || updates.roleId !== undefined;
+    if (!canRemoveAdmin) {
+      const result = await pool.query(sql, values);
+      return result.rows[0] || null;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock($1)', [ADMIN_INVARIANT_LOCK]);
+      const result = await client.query(sql, values);
+      const { rows: admins } = await client.query(
+        `SELECT COUNT(*)::int AS n
+         FROM users u JOIN roles r ON r.id = u.role_id
+         WHERE r.name = 'admin' AND u.enabled = true`
+      );
+      if (admins[0].n === 0) {
+        const err = new Error('Cannot disable or demote the last enabled admin account');
+        err.statusCode = 400;
+        throw err;
+      }
+      await client.query('COMMIT');
+      return result.rows[0] || null;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   /** Hash a password without writing it, for callers that own the transaction. */
@@ -283,8 +315,9 @@ class User {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      // Serialize every admin-affecting deletion against the others.
       await client.query('SELECT pg_advisory_xact_lock($1)', [ADMIN_INVARIANT_LOCK]);
+      // Lock in id order, as Assignment.setManagers does, so the two cannot deadlock.
+      await client.query('SELECT 1 FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE', [ids]);
 
       const { rows: survivors } = await client.query(
         `SELECT COUNT(*)::int AS n

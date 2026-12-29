@@ -7,6 +7,7 @@ import CsvDropzone from '../components/CsvDropzone.jsx';
 import CascadingAssignmentSelect from '../components/CascadingAssignmentSelect.jsx';
 import { parseCsv, downloadCsv } from '../utils/csv.js';
 import { API_BASE } from '../config.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import Modal from '../components/Modal.jsx';
 
 const GROUP_NAME_SYNONYMS = ['group name', 'group', 'group_name', 'team name', 'team'];
@@ -30,6 +31,9 @@ function autoDetectColumns(headers) {
 function ImportGroupMappings() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { isAdmin, user } = useAuth();
+  const managedAssignments = user?.managedAssignments || [];
+  const allowedAssignmentIds = isAdmin ? null : managedAssignments.map((a) => a.id);
   const [step, setStep] = useState(1);
 
   // Target assignment (Subject → Assignment cascade), preselected from query params
@@ -37,9 +41,12 @@ function ImportGroupMappings() {
   const [subjectsError, setSubjectsError] = useState('');
   const [selection, setSelection] = useState(() => ({
     subjectId: searchParams.get('subjectId') || '',
-    assignmentId: searchParams.get('assignmentId') || '',
+    assignmentId: '',
     groupId: '',
   }));
+  const selectableSubjects = isAdmin
+    ? subjects
+    : subjects.filter((s) => managedAssignments.some((a) => a.subject_id === s.id));
 
   // Step 1 state
   const [csvHeaders, setCsvHeaders] = useState([]);
@@ -324,11 +331,13 @@ function ImportGroupMappings() {
               </p>
               <div className="max-w-md">
                 <CascadingAssignmentSelect
-                  subjects={subjects}
+                  subjects={selectableSubjects}
                   value={selection}
                   onChange={setSelection}
                   showGroup={false}
                   disabled={importing}
+                  allowedAssignmentIds={allowedAssignmentIds}
+                  preselectedAssignmentId={searchParams.get('assignmentId') || ''}
                 />
               </div>
               {subjectsError && <p className="text-sm text-red-600">{subjectsError}</p>}

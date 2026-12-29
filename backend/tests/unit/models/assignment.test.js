@@ -195,10 +195,10 @@ describe('Assignment Model', () => {
       await Assignment.setManagers(ASSIGNMENT_ID, [USER_ID]);
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
-      expect(mockClient.query).toHaveBeenNthCalledWith(2, expect.stringContaining('DELETE FROM assignment_managers'), [
+      expect(mockClient.query).toHaveBeenCalledWith(expect.stringContaining('DELETE FROM assignment_managers'), [
         ASSIGNMENT_ID,
       ]);
-      expect(mockClient.query).toHaveBeenNthCalledWith(3, expect.stringContaining('INSERT INTO assignment_managers'), [
+      expect(mockClient.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO assignment_managers'), [
         ASSIGNMENT_ID,
         [USER_ID],
       ]);
@@ -211,7 +211,7 @@ describe('Assignment Model', () => {
 
       await Assignment.setManagers(ASSIGNMENT_ID, []);
 
-      expect(mockClient.query).toHaveBeenNthCalledWith(2, expect.stringContaining('DELETE FROM assignment_managers'), [
+      expect(mockClient.query).toHaveBeenCalledWith(expect.stringContaining('DELETE FROM assignment_managers'), [
         ASSIGNMENT_ID,
       ]);
       // No INSERT for an empty set
@@ -235,21 +235,35 @@ describe('Assignment Model', () => {
 
   describe('addManagers', () => {
     it('adds the user as manager of multiple assignments idempotently and returns the inserted count', async () => {
-      pool.query.mockResolvedValue({ rowCount: 2 });
+      const mockClient = { query: jest.fn().mockResolvedValue({ rowCount: 2 }), release: jest.fn() };
+      pool.connect.mockResolvedValue(mockClient);
 
       const result = await Assignment.addManagers(USER_ID, [ASSIGNMENT_ID, 'a0000000-0000-0000-0000-000000000002']);
 
-      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('ON CONFLICT'), [
+      expect(mockClient.query).toHaveBeenCalledWith(expect.stringContaining('ON CONFLICT'), [
         USER_ID,
         [ASSIGNMENT_ID, 'a0000000-0000-0000-0000-000000000002'],
       ]);
+      expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
       expect(result).toBe(2);
+    });
+
+    it('rolls back and re-throws on error', async () => {
+      const mockClient = {
+        query: jest.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('boom')).mockResolvedValue({}),
+        release: jest.fn(),
+      };
+      pool.connect.mockResolvedValue(mockClient);
+
+      await expect(Assignment.addManagers(USER_ID, [ASSIGNMENT_ID])).rejects.toThrow('boom');
+      expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
+      expect(mockClient.release).toHaveBeenCalled();
     });
 
     it('returns 0 for an empty assignment list without querying', async () => {
       const result = await Assignment.addManagers(USER_ID, []);
       expect(result).toBe(0);
-      expect(pool.query).not.toHaveBeenCalled();
+      expect(pool.connect).not.toHaveBeenCalled();
     });
   });
 

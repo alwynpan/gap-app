@@ -32,15 +32,18 @@ test.describe('Self-Registration', () => {
     await expect(page.getByRole('button', { name: 'Create account' })).toBeVisible();
   });
 
-  test('successful registration shows success message and redirects to login', async ({ page }) => {
+  test('registration creates the account and says the setup email was not sent', async ({ page }) => {
     await goToRegister(page);
     await page.getByPlaceholder('Choose a username').fill('newuser');
     await page.getByPlaceholder('Enter your email').fill('newuser@test.com');
     await page.getByPlaceholder('Enter your first name').fill('New');
     await page.getByPlaceholder('Enter your last name').fill('User');
     await page.getByRole('button', { name: 'Create account' }).click();
-    await expect(page.getByText(/registration successful/i)).toBeVisible({ timeout: 10000 });
-    await expect(page).toHaveURL(/\/login/, { timeout: 10000 });
+    // The e2e stack has no SMTP server, so the page must report the real outcome
+    await expect(page.getByText(/account was created, but we could not send the email/i)).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(page).toHaveURL(/\/register/);
   });
 
   test('full registration flow: register → set password → login', async ({ page }) => {
@@ -50,7 +53,7 @@ test.describe('Self-Registration', () => {
     await page.getByPlaceholder('Enter your first name').fill('Full');
     await page.getByPlaceholder('Enter your last name').fill('Flow');
     await page.getByRole('button', { name: 'Create account' }).click();
-    await expect(page.getByText(/registration successful/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/account was created/i)).toBeVisible({ timeout: 10000 });
 
     // Create a setup token (simulates the emailed link)
     const token = await createPasswordResetToken('fullflow@test.com', { tokenType: 'setup' });

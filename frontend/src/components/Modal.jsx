@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useId } from 'react';
+import { useEffect, useRef, useCallback, useId, useState } from 'react';
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -37,19 +37,20 @@ function Modal({
   const hasCustomHeader = header !== undefined;
   const panelRef = useRef(null);
   const titleId = useId();
+  // Read during the first render: an autoFocus field takes focus before effects run.
+  const [opener] = useState(() => document.activeElement);
 
   // Restore focus to the trigger so keyboard users are not dropped at the top
   // of the page when the dialog closes.
   useEffect(() => {
-    const previouslyFocused = document.activeElement;
     const firstField = panelRef.current?.querySelector(FOCUSABLE);
     (firstField ?? panelRef.current)?.focus();
     return () => {
-      if (previouslyFocused instanceof HTMLElement) {
-        previouslyFocused.focus();
+      if (opener instanceof HTMLElement) {
+        opener.focus();
       }
     };
-  }, []);
+  }, [opener]);
 
   // Escape is bound at the document level, not on the panel: a click on the
   // backdrop can move focus out of the panel, and Escape must still dismiss.

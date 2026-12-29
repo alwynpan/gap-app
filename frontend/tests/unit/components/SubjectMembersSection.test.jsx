@@ -48,9 +48,17 @@ const renderSection = async ({
   subject = SUBJECT,
   isAdmin = true,
   canManage = true,
+  managedAssignmentIds,
 } = {}) => {
   mockApiGet({ members, allUsers, assignments });
-  const view = render(<SubjectMembersSection subject={subject} isAdmin={isAdmin} canManage={canManage} />);
+  const view = render(
+    <SubjectMembersSection
+      subject={subject}
+      isAdmin={isAdmin}
+      canManage={canManage}
+      managedAssignmentIds={managedAssignmentIds}
+    />
+  );
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Members' })).toBeInTheDocument());
   await waitFor(() => expect(view.container.querySelector('.animate-spin')).not.toBeInTheDocument());
   return view;
@@ -232,6 +240,28 @@ describe('SubjectMembersSection', () => {
 
   // ── Assign group ─────────────────────────────────────────────────────────
   describe('assign group', () => {
+    it.each([
+      ['a manager only the assignments they manage', false, ['Managed']],
+      ['an admin every assignment', true, ['Managed', 'Unmanaged']],
+    ])('offers %s when assigning a group', async (_case, isAdmin, expected) => {
+      const user = userEvent.setup();
+      await renderSection({
+        isAdmin,
+        managedAssignmentIds: isAdmin ? [] : ['asg-managed'],
+        assignments: [
+          { id: 'asg-managed', name: 'Managed' },
+          { id: 'asg-other', name: 'Unmanaged' },
+        ],
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Assign Group' }));
+      await user.selectOptions(screen.getByLabelText('Subject'), SUBJECT.id);
+      await screen.findByRole('option', { name: 'Managed' });
+
+      const options = within(screen.getByLabelText('Assignment')).getAllByRole('option');
+      expect(options.map((o) => o.textContent)).toEqual(['Select assignment', ...expected]);
+    });
+
     it('opens AssignGroupModal scoped to this subject', async () => {
       const user = userEvent.setup();
       await renderSection();
@@ -508,6 +538,18 @@ describe('SubjectMembersSection', () => {
           memberCallsBefore
         );
       });
+    });
+
+    it('shows the warning when the user was created but the setup email was not sent', async () => {
+      const user = userEvent.setup();
+      api.post.mockResolvedValue({ data: { user: {}, warning: 'User created but the setup email was not sent' } });
+      await renderSection();
+
+      await user.click(screen.getByRole('button', { name: /create user/i }));
+      await fillForm(user);
+      await user.click(screen.getByRole('button', { name: /^create$/i }));
+
+      expect(await screen.findByText('User created but the setup email was not sent')).toBeInTheDocument();
     });
 
     it('shows a validation error and does not POST for an invalid username', async () => {

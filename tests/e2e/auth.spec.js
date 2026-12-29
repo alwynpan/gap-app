@@ -86,7 +86,7 @@ test.describe('Authentication', () => {
       await page.getByPlaceholder('Enter your first name').fill('Pending');
       await page.getByPlaceholder('Enter your last name').fill('User');
       await page.getByRole('button', { name: /create account/i }).click();
-      await expect(page.getByText(/registration successful/i)).toBeVisible({ timeout: 10000 });
+      await expect(page.getByText(/account was created/i)).toBeVisible({ timeout: 10000 });
 
       // Attempt to log in as the pending user with any password.
       await page.goto('/login');
@@ -94,9 +94,11 @@ test.describe('Authentication', () => {
       await page.fill('#password', 'AnyPassword123!');
       await page.click('button[type="submit"]');
 
-      // The pending-specific banner is shown rather than a generic invalid-credentials error.
+      // The answer must not reveal that the account exists or is pending.
       await expect(
-        page.getByText('Account setup pending. Please check your email to set your password.')
+        page.getByText(
+          'Invalid credentials, or your account is disabled or not yet activated. If you registered recently, please check your email for the account setup link.'
+        )
       ).toBeVisible();
       await expect(page).toHaveURL(/\/login/);
     });

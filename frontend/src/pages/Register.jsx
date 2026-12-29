@@ -13,6 +13,7 @@ function Register() {
   });
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [warning, setWarning] = useState('');
   const [loading, setLoading] = useState(false);
   const { register } = useAuth();
   const navigate = useNavigate();
@@ -44,7 +45,12 @@ function Register() {
       studentId: body.studentId || undefined,
     });
 
-    if (result.success) {
+    if (result.success && !result.setupEmailSent) {
+      // Stay on the page: without the email the user cannot continue on their own.
+      setWarning(
+        'Your account was created, but we could not send the email to set your password. Please contact an administrator.'
+      );
+    } else if (result.success) {
       setSuccess('Registration successful! Please check your email to set your password. Redirecting to login...');
       setTimeout(() => navigate('/login'), 2000);
     } else {
@@ -77,6 +83,12 @@ function Register() {
           {success && (
             <div className="bg-green-50 border border-green-200 text-green-600 px-4 py-3 rounded-md text-sm">
               {success}
+            </div>
+          )}
+
+          {warning && (
+            <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded-md text-sm">
+              {warning}
             </div>
           )}
 
@@ -166,7 +178,7 @@ function Register() {
           <div>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !!warning}
               className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading ? 'Creating account...' : 'Create account'}

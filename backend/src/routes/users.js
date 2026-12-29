@@ -179,10 +179,17 @@ async function usersRoutes(fastify, _options) {
 
         // Remove password hash from response and enrich with hierarchy data
         const { password_hash: _password_hash, ...userWithoutPassword } = user;
-        const [subjects, memberships] = await Promise.all([
+        let [subjects, memberships] = await Promise.all([
           Subject.findForUser(userId),
           UserGroup.findMembershipsForUser(userId),
         ]);
+        // A manager sees only the part of the profile inside subjects they manage
+        if (request.user.role !== 'admin' && request.user.id !== userId) {
+          const managed = await Assignment.findManagedBy(request.user.id);
+          const managedSubjectIds = new Set(managed.map((a) => a.subject_id));
+          subjects = subjects.filter((s) => managedSubjectIds.has(s.id));
+          memberships = memberships.filter((m) => managedSubjectIds.has(m.subject_id));
+        }
         return reply.send({ user: { ...userWithoutPassword, subjects, memberships } });
       } catch (error) {
         logger.error('Get user error', { err: error.message, code: error.code });
@@ -335,7 +342,7 @@ async function usersRoutes(fastify, _options) {
           roleId,
         });
 
-        let placementWarning;
+        const warnings = [];
         if (isUserRole) {
           for (const sid of subjectIds) {
             await Subject.addUsers(sid, [newUser.id]);
@@ -346,7 +353,9 @@ async function usersRoutes(fastify, _options) {
             } catch (placementError) {
               // Don't fail the request — the user was created and enrolled successfully
               logger.error('Group placement failed after user creation', { err: placementError.message });
-              placementWarning = `User created but group placement failed: ${placementError.message}`;
+              // Only errors raised by our own rules carry a statusCode; others may expose internals
+              const reason = placementError.statusCode ? placementError.message : 'unexpected error';
+              warnings.push(`User created but group placement failed: ${reason}`);
             }
           }
         } else if (managedAssignmentIds.length > 0) {
@@ -356,13 +365,16 @@ async function usersRoutes(fastify, _options) {
         // Only admins can suppress the setup email; assignment managers always trigger it
         const shouldSendEmail = request.user?.role === 'admin' ? body.sendSetupEmail !== false : true;
         if (shouldSendEmail) {
+          let delivered = false;
           try {
-            await PasswordResetToken.deleteStaleForUser(newUser.id);
             const tokenRecord = await PasswordResetToken.create(newUser.id, 'setup', 24);
-            await sendPasswordSetupEmail(newUser, tokenRecord.token);
+            delivered = await sendPasswordSetupEmail(newUser, tokenRecord.token);
           } catch (emailError) {
             logger.error('Failed to send setup email', { err: emailError.message });
             // Don't fail the request — user was created successfully
+          }
+          if (!delivered) {
+            warnings.push('User created but the setup email was not sent');
           }
         }
 
@@ -376,8 +388,8 @@ async function usersRoutes(fastify, _options) {
             studentId: newUser.student_id,
           },
         };
-        if (placementWarning) {
-          response.warning = placementWarning;
+        if (warnings.length > 0) {
+          response.warning = warnings.join('. ');
         }
         return reply.code(201).send(response);
       } catch (error) {
@@ -610,6 +622,9 @@ async function usersRoutes(fastify, _options) {
         if (conflict) {
           return reply.code(409).send({ error: conflict });
         }
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
         logger.error('Update user error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to update user' });
       }
@@ -832,6 +847,8 @@ async function usersRoutes(fastify, _options) {
         let imported = 0;
         let skipped = 0;
         const errors = [];
+        // Accounts that were created but whose setup email was not delivered
+        const emailErrors = [];
         const enrolledUserIds = [];
 
         // First pass: parse all rows and collect unique keys for batch lookup
@@ -1008,12 +1025,17 @@ async function usersRoutes(fastify, _options) {
             enrolledUserIds.push(newUser.id);
 
             if (sendSetupEmail) {
+              let reason = 'Email not sent: SMTP is not configured';
+              let delivered = false;
               try {
-                await PasswordResetToken.deleteStaleForUser(newUser.id);
                 const tokenRecord = await PasswordResetToken.create(newUser.id, 'setup', 24);
-                await sendPasswordSetupEmail(newUser, tokenRecord.token);
+                delivered = await sendPasswordSetupEmail(newUser, tokenRecord.token);
               } catch (emailError) {
                 logger.error('Failed to send setup email', { err: emailError.message });
+                reason = 'Failed to send email';
+              }
+              if (!delivered) {
+                emailErrors.push({ row: rowNum, identifier: rowLabel, reason });
               }
             }
 
@@ -1030,7 +1052,7 @@ async function usersRoutes(fastify, _options) {
         }
 
         errors.sort((a, b) => a.row - b.row);
-        return reply.send({ imported, skipped, errors });
+        return reply.send({ imported, skipped, errors, emailErrors });
       } catch (error) {
         logger.error('Import error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Import failed' });
@@ -1108,7 +1130,6 @@ async function usersRoutes(fastify, _options) {
         const errors = [];
         for (const u of targets) {
           try {
-            await PasswordResetToken.deleteStaleForUser(u.id);
             const tokenRecord = await PasswordResetToken.create(u.id, 'setup', 24);
             // Only count real deliveries: with SMTP unconfigured nothing is sent,
             // and reporting success would leave accounts unreachable but "done".

@@ -49,7 +49,7 @@ describe('Register page', () => {
 
   it('calls register without password', async () => {
     const user = userEvent.setup();
-    mockRegister.mockResolvedValue({ success: true, message: 'Registration successful' });
+    mockRegister.mockResolvedValue({ success: true, setupEmailSent: true });
 
     render(
       <MemoryRouter>
@@ -74,7 +74,7 @@ describe('Register page', () => {
 
   it('passes studentId when provided', async () => {
     const user = userEvent.setup();
-    mockRegister.mockResolvedValue({ success: true, message: 'Registration successful' });
+    mockRegister.mockResolvedValue({ success: true, setupEmailSent: true });
 
     render(
       <MemoryRouter>
@@ -100,7 +100,7 @@ describe('Register page', () => {
 
   it('passes undefined when optional student id is empty', async () => {
     const user = userEvent.setup();
-    mockRegister.mockResolvedValue({ success: true, message: 'Registration successful' });
+    mockRegister.mockResolvedValue({ success: true, setupEmailSent: true });
 
     render(
       <MemoryRouter>
@@ -147,7 +147,7 @@ describe('Register page', () => {
   it('navigates to login after successful registration', async () => {
     jest.useFakeTimers();
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    mockRegister.mockResolvedValue({ success: true, message: 'Registration successful' });
+    mockRegister.mockResolvedValue({ success: true, setupEmailSent: true });
 
     render(
       <MemoryRouter>
@@ -173,6 +173,33 @@ describe('Register page', () => {
 
     jest.runOnlyPendingTimers();
     jest.useRealTimers();
+  });
+
+  it('stays on the page and says the setup email was not sent', async () => {
+    jest.useFakeTimers();
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    mockRegister.mockResolvedValue({ success: true, setupEmailSent: false });
+
+    render(
+      <MemoryRouter>
+        <Register />
+      </MemoryRouter>
+    );
+
+    await user.type(screen.getByLabelText(/username/i), 'newuser');
+    await user.type(screen.getByLabelText(/email/i), 'new@example.com');
+    await user.type(screen.getByLabelText(/first name/i), 'New');
+    await user.type(screen.getByLabelText(/last name/i), 'User');
+    await user.click(screen.getByRole('button', { name: /create account/i }));
+
+    expect(await screen.findByText(/account was created, but we could not send the email/i)).toBeInTheDocument();
+    expect(screen.queryByText(/registration successful/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /create account/i })).toBeDisabled();
+
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('shows generic error for 400 status', async () => {

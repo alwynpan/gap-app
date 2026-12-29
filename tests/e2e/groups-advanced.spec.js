@@ -11,6 +11,7 @@ const {
   createHierarchy,
   addUserToSubject,
   assignUserToGroup,
+  query,
 } = require('../helpers/db');
 const { loginAsAdmin } = require('../helpers/auth');
 
@@ -130,7 +131,7 @@ test.describe('Groups — Advanced Admin Features', () => {
   // ── Import Group Mappings (CSV wizard) ────────────────────────────────────
 
   test('import group mappings wizard: upload CSV, preview, and import', async ({ page }) => {
-    await createGroup({ assignmentId: assignment.id, name: 'ImportTarget' });
+    const targetGroup = await createGroup({ assignmentId: assignment.id, name: 'ImportTarget' });
     const importUser = await createUser({ username: 'importtarget', email: 'importtarget@test.com' });
     // The universal placement rule requires the user to be a subject member
     await addUserToSubject(importUser.id, subject.id);
@@ -159,7 +160,10 @@ test.describe('Groups — Advanced Admin Features', () => {
       await page.getByRole('button', { name: 'Confirm' }).click();
 
       await expect(page.getByText('Import Complete')).toBeVisible({ timeout: 10000 });
-      await expect(page.getByText('Imported')).toBeVisible();
+      const importedCard = page.getByText('Imported', { exact: true }).locator('..');
+      await expect(importedCard).toHaveText(/^1\s*Imported$/);
+      const placement = await query('SELECT group_id FROM user_groups WHERE user_id = $1', [importUser.id]);
+      expect(placement).toEqual([{ group_id: targetGroup.id }]);
     } finally {
       fs.unlinkSync(tmpFile);
     }

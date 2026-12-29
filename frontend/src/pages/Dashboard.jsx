@@ -17,9 +17,19 @@ function Spinner() {
   );
 }
 
-function MemberList({ loading, members, currentUserId }) {
+function MemberList({ loading, error, members, currentUserId, onRetry }) {
   if (loading) {
     return <Spinner />;
+  }
+  if (error) {
+    return (
+      <p className="text-sm text-red-600 py-2">
+        {error}{' '}
+        <button type="button" onClick={onRetry} className="font-medium underline hover:text-red-800">
+          Try again
+        </button>
+      </p>
+    );
   }
   if (members.length === 0) {
     return <p className="text-sm text-gray-500 py-2">No members yet</p>;
@@ -55,7 +65,7 @@ function Dashboard() {
   const [subjectData, setSubjectData] = useState(new Map()); // subjectId -> { loading, error, assignments }
   const [assignmentGroups, setAssignmentGroups] = useState(new Map()); // assignmentId -> { loading, error, groups }
   const [expandedAssignments, setExpandedAssignments] = useState(new Map()); // assignmentId -> boolean
-  const [groupMembers, setGroupMembers] = useState(new Map()); // groupId -> { loading, members }
+  const [groupMembers, setGroupMembers] = useState(new Map()); // groupId -> { loading, error, members }
   const [groupError, setGroupError] = useState('');
   const [groupSuccess, setGroupSuccess] = useState('');
   const [joiningGroup, setJoiningGroup] = useState(false);
@@ -118,8 +128,9 @@ function Dashboard() {
       const response = await api.get(`${API_BASE}/groups/${groupId}`);
       setGroupMembers((prev) => new Map(prev).set(groupId, { loading: false, members: response.data.members || [] }));
     } catch (_err) {
-      // silently ignore — members list is supplementary info
-      setGroupMembers((prev) => new Map(prev).set(groupId, { loading: false, members: [] }));
+      setGroupMembers((prev) =>
+        new Map(prev).set(groupId, { loading: false, error: 'Failed to load members.', members: [] })
+      );
     }
   }, []);
 
@@ -244,6 +255,8 @@ function Dashboard() {
         {expanded && (
           <MemberList
             loading={membersState?.loading !== false}
+            error={membersState?.error}
+            onRetry={() => fetchGroupMembers(membership.group_id)}
             members={membersState?.members ?? []}
             currentUserId={user?.id}
           />

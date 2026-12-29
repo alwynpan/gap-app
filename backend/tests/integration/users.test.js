@@ -256,6 +256,30 @@ describe('GET /api/users/:id', () => {
     expect(JSON.parse(res.body).user.username).toBe('user1');
   });
 
+  it('assignment manager sees only the enrolments and groups inside their managed subjects', async () => {
+    await addUserToSubject(user1.id, subject2.id);
+    const hiddenAssignment = await createAssignment({ subjectId: subject2.id, name: 'HiddenAssignment' });
+    const visible = await createGroup({ assignmentId: assignment1.id, name: 'VisibleGroup' });
+    const hidden = await createGroup({ assignmentId: hiddenAssignment.id, name: 'HiddenGroup' });
+    await addUserToGroup(user1.id, visible.id, assignment1.id);
+    await addUserToGroup(user1.id, hidden.id, hiddenAssignment.id);
+    const profileFor = async (token) => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/users/${user1.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const { user } = JSON.parse(res.body);
+      return { subjects: user.subjects.map((s) => s.name), groups: user.memberships.map((m) => m.group_name) };
+    };
+
+    expect(await profileFor(amToken)).toEqual({ subjects: ['Subject1'], groups: ['VisibleGroup'] });
+    expect(await profileFor(userToken)).toEqual({
+      subjects: ['Subject1', 'Subject2'],
+      groups: ['VisibleGroup', 'HiddenGroup'],
+    });
+  });
+
   it('assignment manager is refused a user outside their managed subjects', async () => {
     const outsider = await createUser({ username: 'outsider', email: 'outsider@test.com', role: 'user' });
     await addUserToSubject(outsider.id, subject2.id);
@@ -341,6 +365,25 @@ describe('POST /api/users', () => {
       headers: { authorization: `Bearer ${adminToken}` },
     });
     expect(JSON.parse(getRes.body).user.subjects.map((s) => s.id)).toEqual([subject1.id]);
+  });
+
+  it('creates the user and warns when the setup email cannot be delivered', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        username: 'nomail',
+        email: 'nomail@test.com',
+        firstName: 'No',
+        lastName: 'Mail',
+        subjectIds: [subject1.id],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const body = JSON.parse(res.body);
+    expect(body.user.status).toBe('pending');
+    expect(body.warning).toBe('User created but the setup email was not sent');
   });
 
   it('role user without subjectIds returns 400 "Subject is required"', async () => {
@@ -1278,6 +1321,26 @@ describe('POST /api/users/import', () => {
       [victim.id, subject1.id]
     );
     expect(enrolled.rows[0].c).toBe(0);
+  });
+
+  it('imports users and lists the setup emails that could not be delivered', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/users/import',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        users: [{ username: 'impmail', email: 'impmail@test.com', firstName: 'Imp', lastName: 'Mail' }],
+        subjectId: subject1.id,
+        sendSetupEmail: true,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({
+      imported: 1,
+      skipped: 0,
+      errors: [],
+      emailErrors: [{ row: 1, identifier: 'impmail', reason: 'Email not sent: SMTP is not configured' }],
+    });
   });
 
   it('AM cannot overwrite a peer assignment manager via import', async () => {

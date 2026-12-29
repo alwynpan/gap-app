@@ -60,6 +60,17 @@ describe('Subjects page', () => {
     expect(screen.queryByText(/manage subjects/i)).not.toBeInTheDocument();
   });
 
+  it('leaves Enter on a control inside a row to that control', async () => {
+    const user = userEvent.setup();
+    await setupPage();
+
+    screen.getByRole('button', { name: 'Delete Subject' }).focus();
+    await user.keyboard('{Enter}');
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it('renders subject rows with counts and created date', async () => {
     const subject = makeSubject();
     await setupPage([subject]);
