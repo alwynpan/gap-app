@@ -23,16 +23,16 @@ function AssignGroupModal({ user, subjects, onClose, onAssigned, allowedAssignme
     (s) => s.membership_enabled !== false
   );
 
-  const hasMembershipForAssignment =
-    selection.assignmentId && (user.memberships || []).some((m) => m.assignment_id === selection.assignmentId);
+  const currentMembership =
+    selection.assignmentId && (user.memberships || []).find((m) => m.assignment_id === selection.assignmentId);
 
-  const submitGroupChange = async (groupId) => {
+  const submitGroupChange = async (change) => {
     setError('');
     setSaving(true);
     try {
       await api.put(`${API_BASE}/users/${user.id}/group`, {
         assignmentId: selection.assignmentId,
-        groupId,
+        ...change,
       });
       onAssigned();
       onClose();
@@ -43,8 +43,8 @@ function AssignGroupModal({ user, subjects, onClose, onAssigned, allowedAssignme
     }
   };
 
-  const handleAssign = () => submitGroupChange(selection.groupId);
-  const handleRemove = () => submitGroupChange(null);
+  const handleAssign = () => submitGroupChange({ groupId: selection.groupId });
+  const handleRemove = () => submitGroupChange({ groupId: null, expectedGroupId: currentMembership.group_id });
 
   return (
     <Modal title={`Assign Group — ${user.username}`} onClose={onClose}>
@@ -58,7 +58,7 @@ function AssignGroupModal({ user, subjects, onClose, onAssigned, allowedAssignme
         disabled={saving}
         allowedAssignmentIds={allowedAssignmentIds}
       />
-      {hasMembershipForAssignment && (
+      {currentMembership && (
         <button
           type="button"
           onClick={handleRemove}

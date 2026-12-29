@@ -920,8 +920,17 @@ describe('updateUserGroupSchema', () => {
   });
 
   it('accepts groupId as null (remove from group)', () => {
-    const data = ok(updateUserGroupSchema, { assignmentId: ASSIGNMENT_ID, groupId: null });
+    const data = ok(updateUserGroupSchema, {
+      assignmentId: ASSIGNMENT_ID,
+      groupId: null,
+      expectedGroupId: GROUP_ID,
+    });
     expect(data.groupId).toBeNull();
+    expect(data.expectedGroupId).toBe(GROUP_ID);
+  });
+
+  it('rejects a removal that does not name the expected group', () => {
+    expect(err(updateUserGroupSchema, { assignmentId: ASSIGNMENT_ID, groupId: null })).toMatch(/expectedGroupId/);
   });
 
   it('rejects a missing assignmentId', () => {

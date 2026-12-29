@@ -432,8 +432,8 @@ session (`POST /api/auth/login`, `GET /api/auth/me`, dashboard), subject/assignm
 placement is rejected with `User is not an active member of this subject`. Staff still see the user in
 `GET /api/subjects/:id/users` with `membership_enabled: false`.
 
-| Access | Admin, or an AM managing an assignment in the subject |
-| ------ | ----------------------------------------------------- |
+| Access | Admin, or an AM managing an assignment in the subject (regular users only) |
+| ------ | -------------------------------------------------------------------------- |
 
 **Request body**
 
@@ -451,12 +451,12 @@ placement is rejected with `User is not an active member of this subject`. Staff
 
 **Errors**
 
-| Code | Reason                                                        |
-| ---- | ------------------------------------------------------------- |
-| 400  | Invalid subject/user ID, or `enabled` missing / not a boolean |
-| 401  | Not authenticated                                             |
-| 403  | Not admin and not an AM managing an assignment in the subject |
-| 404  | Subject not found / user is not a member of this subject      |
+| Code | Reason                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------ |
+| 400  | Invalid subject/user ID, or `enabled` missing / not a boolean                                                |
+| 401  | Not authenticated                                                                                            |
+| 403  | Not admin and not an AM managing an assignment in the subject / an AM tried to change an admin or another AM |
+| 404  | Subject not found / user is not a member of this subject                                                     |
 
 ---
 
@@ -727,6 +727,8 @@ List users. Admin only — assignment managers manage members through `GET /api/
 | `assignmentId` | UUID                                  | Users in the assignment's subject                                              |
 | `groupId`      | UUID or `none`                        | Filter by group; `none` requires `assignmentId` (ungrouped in that assignment) |
 
+Filters combine with AND. If you send `assignmentId` and a `groupId` together, the group must belong to that assignment.
+
 **Response `200`**
 
 Each user is enriched with their subject enrolments and per-assignment group memberships. `subjects` includes suspended
@@ -865,6 +867,8 @@ Update a user's profile, role, or enabled status. Group placement is **not** par
 - AMs cannot edit admins or other assignment managers
 - The built-in `admin` account cannot be disabled or have its role changed
 - The last enabled admin cannot be disabled or have its role changed (`400`)
+- Changing the role to `admin` or `assignment_manager` removes the user from all groups. Changing it back does not
+  restore them
 
 **Response `200`**
 
@@ -876,8 +880,9 @@ Update a user's profile, role, or enabled status. Group placement is **not** par
 
 ### `PUT /api/users/:id/group`
 
-Set or remove a user's group placement **for one assignment**. The target user must be a member of the assignment's
-parent subject — this rule applies to admins too.
+Set or remove a user's group placement **for one assignment**. The target user must have the `user` role and be a member
+of the assignment's parent subject — these rules apply to admins too. Admins and assignment managers cannot be placed in
+groups, but can be removed from one.
 
 | Access | Admin, or an AM who manages the assignment |
 | ------ | ------------------------------------------ |
@@ -888,8 +893,14 @@ parent subject — this rule applies to admins too.
 { "assignmentId": "uuid", "groupId": "uuid" }
 ```
 
-Set `groupId` to `null` to remove the user's placement for that assignment. When a `groupId` is given, any existing
-placement for the same assignment is replaced.
+When a `groupId` is given, any existing placement for the same assignment is replaced.
+
+To remove the user from a group, set `groupId` to `null` and set `expectedGroupId` to that group. If the user is no
+longer in that group, nothing changes and the response is `409`.
+
+```json
+{ "assignmentId": "uuid", "groupId": null, "expectedGroupId": "uuid" }
+```
 
 **Response `200`**
 
@@ -902,12 +913,12 @@ placement for the same assignment is replaced.
 
 **Errors**
 
-| Code | Reason                                                                   |
-| ---- | ------------------------------------------------------------------------ |
-| 400  | Group does not belong to the selected assignment                         |
-| 403  | Caller does not manage the assignment / user not a member of the subject |
-| 404  | User, assignment, or group not found                                     |
-| 409  | Group is full                                                            |
+| Code | Reason                                                                                                            |
+| ---- | ----------------------------------------------------------------------------------------------------------------- |
+| 400  | Group does not belong to the selected assignment / `expectedGroupId` missing on removal                           |
+| 403  | Caller does not manage the assignment / user not a member of the subject / user is an admin or assignment manager |
+| 404  | User, assignment, or group not found                                                                              |
+| 409  | Group is full / the user is no longer in `expectedGroupId`                                                        |
 
 ---
 
@@ -1226,10 +1237,11 @@ Join a group as the currently authenticated user (for the group's assignment).
 **Conditions**
 
 - The caller's account must be enabled (re-checked against the database, not the JWT)
+- The caller must have the `user` role; admins and assignment managers cannot join groups
 - The group must be enabled and not full
 - The caller must be a member of the group's parent subject
 - The caller must not already be in a group for the same assignment
-- Group join must not be locked (the lock does not apply to Admins or to a manager of that assignment)
+- Group join must not be locked
 
 **Response `200`**
 
@@ -1239,12 +1251,12 @@ Join a group as the currently authenticated user (for the group's assignment).
 
 **Errors**
 
-| Code | Reason                                                            |
-| ---- | ----------------------------------------------------------------- |
-| 400  | Group is disabled                                                 |
-| 403  | Join lock active / account disabled / not a member of the subject |
-| 404  | Group or user not found                                           |
-| 409  | Already in a group for this assignment / group is full            |
+| Code | Reason                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------ |
+| 400  | Group is disabled                                                                                            |
+| 403  | Join lock active / account disabled / not a member of the subject / caller is an admin or assignment manager |
+| 404  | Group or user not found                                                                                      |
+| 409  | Already in a group for this assignment / group is full                                                       |
 
 ---
 

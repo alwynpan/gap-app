@@ -404,7 +404,8 @@ async function usersRoutes(fastify, _options) {
   );
 
   // Update user's group placement for one assignment (admin, or an assignment
-  // manager who manages that assignment). groupId null removes the placement.
+  // manager who manages that assignment). groupId null removes the placement in
+  // expectedGroupId.
   fastify.put(
     '/users/:id/group',
     {
@@ -448,7 +449,12 @@ async function usersRoutes(fastify, _options) {
         }
 
         if (body.groupId === null) {
-          await UserGroup.remove(userId, body.assignmentId);
+          const removed = await UserGroup.removeFromGroup(userId, body.assignmentId, body.expectedGroupId);
+          if (!removed) {
+            return reply
+              .code(409)
+              .send({ error: 'The user is no longer in this group. Refresh the page and try again.' });
+          }
           return reply.send({
             message: 'User removed from group',
             user: {
@@ -468,8 +474,8 @@ async function usersRoutes(fastify, _options) {
           return reply.code(400).send({ error: 'Group does not belong to the selected assignment' });
         }
 
-        // Atomic placement — enforces subject membership (403), capacity (409)
-        // and existence (404) under a row-level lock on the group.
+        // Atomic placement — enforces the regular user role and subject membership
+        // (403), capacity (409) and existence (404) under row-level locks.
         await UserGroup.assignUserToGroup(userId, body.groupId, { replace: true });
 
         return reply.send({

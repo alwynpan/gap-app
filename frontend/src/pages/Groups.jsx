@@ -431,7 +431,11 @@ function AssignmentGroups() {
   const handleRemoveMember = async (userId) => {
     const groupId = expandedGroup;
     try {
-      await api.put(`${API_BASE}/users/${userId}/group`, { assignmentId, groupId: null });
+      await api.put(`${API_BASE}/users/${userId}/group`, {
+        assignmentId,
+        groupId: null,
+        expectedGroupId: groupId,
+      });
       showSuccess('Member removed successfully');
       if (groupId) {
         fetchGroupMembers(groupId);
@@ -439,6 +443,11 @@ function AssignmentGroups() {
       fetchData();
     } catch (err) {
       showError(err.response?.data?.error || 'Failed to remove member');
+      if (err.response?.status === 409) {
+        // The member was moved or removed elsewhere, so the list on screen is stale.
+        fetchGroupMembers(groupId);
+        fetchData();
+      }
     }
   };
 

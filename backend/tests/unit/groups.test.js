@@ -897,33 +897,15 @@ describe('Groups Routes', () => {
       expect(UserGroup.assignUserToGroup).not.toHaveBeenCalled();
     });
 
-    it('allows admin to join when lock is enabled', async () => {
-      const { handlers } = setupRoute();
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, join_locked: true });
-      const reply = mockReply();
-      await handlers['/groups/:id/join_post']({ user: adminUser(), params: { id: GROUP_ID } }, reply);
-      expect(UserGroup.assignUserToGroup).toHaveBeenCalled();
-      expect(reply.code).not.toHaveBeenCalledWith(403);
-    });
-
-    it('allows the MANAGING assignment_manager to join when lock is enabled', async () => {
+    it.each([
+      ['admin', adminUser],
+      ['managing assignment_manager', amUser],
+    ])('gives %s no exemption from the lock when joining', async (_label, caller) => {
       const { handlers } = setupRoute();
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, join_locked: true });
       Assignment.isManager.mockResolvedValue(true);
       const reply = mockReply();
-      await handlers['/groups/:id/join_post']({ user: amUser(), params: { id: GROUP_ID } }, reply);
-      expect(UserGroup.assignUserToGroup).toHaveBeenCalled();
-      expect(reply.code).not.toHaveBeenCalledWith(403);
-    });
-
-    // The bypass is assignment-scoped: an AM who does not manage THIS assignment
-    // is an ordinary participant and must obey its lock.
-    it('blocks a NON-managing assignment_manager when the lock is enabled', async () => {
-      const { handlers } = setupRoute();
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, join_locked: true });
-      Assignment.isManager.mockResolvedValue(false);
-      const reply = mockReply();
-      await handlers['/groups/:id/join_post']({ user: amUser(), params: { id: GROUP_ID } }, reply);
+      await handlers['/groups/:id/join_post']({ user: caller(), params: { id: GROUP_ID } }, reply);
       expect(reply.code).toHaveBeenCalledWith(403);
       expect(UserGroup.assignUserToGroup).not.toHaveBeenCalled();
     });
@@ -1057,6 +1039,23 @@ describe('Groups Routes', () => {
       await handlers['/groups/:id/leave_post']({ user: adminUser(), params: { id: GROUP_ID } }, reply);
       expect(UserGroup.leaveGroup).toHaveBeenCalledWith(ADMIN_ID, ASSIGNMENT_ID, GROUP_ID, { enforcePolicy: false });
       expect(reply.code).not.toHaveBeenCalledWith(403);
+    });
+
+    // The exemption is assignment-scoped, so it depends on managing THIS assignment.
+    it.each([
+      [true, 'allows the managing'],
+      [false, 'blocks a non-managing'],
+    ])('when manages=%s, %s assignment_manager leaving a locked assignment', async (manages) => {
+      const { handlers } = setupRoute();
+      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, join_locked: true });
+      Assignment.isManager.mockResolvedValue(manages);
+      UserGroup.leaveGroup.mockResolvedValue({ user_id: AM_ID, group_id: GROUP_ID, assignment_id: ASSIGNMENT_ID });
+      const reply = mockReply();
+      await handlers['/groups/:id/leave_post']({ user: amUser(), params: { id: GROUP_ID } }, reply);
+      expect(UserGroup.leaveGroup).toHaveBeenCalledTimes(manages ? 1 : 0);
+      expect(reply.send).toHaveBeenCalledWith(
+        manages ? { message: 'Successfully left group' } : { error: expect.stringMatching(/locked/i) }
+      );
     });
 
     it('returns 404 when group not found', async () => {

@@ -684,7 +684,7 @@ describe('Groups page (groups of one assignment)', () => {
       await waitFor(() => expect(screen.queryByText('alice')).not.toBeInTheDocument());
     });
 
-    it('removes a member with PUT /users/:id/group { assignmentId, groupId: null }', async () => {
+    it('removes a member, naming the group shown on screen', async () => {
       jest.useFakeTimers();
       const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
       await setupPage({ members: membersData, subjectUsers: subjectUsersData });
@@ -698,13 +698,30 @@ describe('Groups page (groups of one assignment)', () => {
       await waitFor(() => {
         expect(api.put).toHaveBeenCalledWith(
           expect.stringMatching(/\/users\/u0000000-0000-0000-0000-000000000010\/group$/),
-          { assignmentId: ASSIGNMENT_ID, groupId: null }
+          { assignmentId: ASSIGNMENT_ID, groupId: null, expectedGroupId: GROUP_ID }
         );
         expect(screen.getByText('Member removed successfully')).toBeInTheDocument();
       });
 
       jest.advanceTimersByTime(3000);
       await waitFor(() => expect(screen.queryByText('Member removed successfully')).not.toBeInTheDocument());
+    });
+
+    it('shows the conflict and reloads the members when the user was moved elsewhere', async () => {
+      const user = userEvent.setup();
+      await setupPage({ members: membersData, subjectUsers: subjectUsersData });
+      await expandGroup(user);
+      await waitFor(() => expect(screen.getByText('alice')).toBeInTheDocument());
+
+      api.put.mockRejectedValueOnce({
+        response: { status: 409, data: { error: 'The user is no longer in this group.' } },
+      });
+      const memberLoads = () => api.get.mock.calls.filter(([url]) => url.endsWith(`/groups/${GROUP_ID}`)).length;
+      const before = memberLoads();
+      await user.click(screen.getByRole('button', { name: /remove alice/i }));
+
+      expect(await screen.findByText('The user is no longer in this group.')).toBeInTheDocument();
+      await waitFor(() => expect(memberLoads()).toBe(before + 1));
     });
 
     it('adds a member with PUT /users/:id/group { assignmentId, groupId }', async () => {

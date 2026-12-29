@@ -94,26 +94,6 @@ describe('UserGroup Model', () => {
     });
   });
 
-  describe('remove', () => {
-    it('deletes the membership and returns the removed row', async () => {
-      const row = { user_id: USER_ID, assignment_id: ASSIGNMENT_ID, group_id: GROUP_ID };
-      pool.query.mockResolvedValue({ rows: [row] });
-
-      const result = await UserGroup.remove(USER_ID, ASSIGNMENT_ID);
-
-      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('DELETE FROM user_groups'), [
-        USER_ID,
-        ASSIGNMENT_ID,
-      ]);
-      expect(result).toEqual(row);
-    });
-
-    it('returns null when there was nothing to remove', async () => {
-      pool.query.mockResolvedValue({ rows: [] });
-      expect(await UserGroup.remove(USER_ID, ASSIGNMENT_ID)).toBeNull();
-    });
-  });
-
   describe('getExportMappings', () => {
     it('returns email/group_name pairs scoped to the assignment', async () => {
       const rows = [{ email: 'u1@test.com', group_name: 'Team Alpha' }];
@@ -138,7 +118,7 @@ describe('UserGroup Model', () => {
 
     /**
      * Queue the transaction in statement order:
-     * BEGIN, hierarchy, lock membership, lock group, existing membership,
+     * BEGIN, hierarchy, lock assignment, lock user, role, lock membership, lock group, existing membership,
      * [DELETE when replacing], capacity, INSERT, COMMIT.
      */
     const queue = ({
@@ -152,6 +132,7 @@ describe('UserGroup Model', () => {
       groupEnabled = true,
       joinLocked = false,
       enforcePolicy = false,
+      roleName = 'user',
     } = {}) => {
       const q = mockClient.query;
       q.mockResolvedValueOnce({}); // BEGIN
@@ -163,7 +144,11 @@ describe('UserGroup Model', () => {
       if (enforcePolicy && joinLocked) {
         return;
       }
-      q.mockResolvedValueOnce({ rows: [{}] }); // users FOR KEY SHARE
+      q.mockResolvedValueOnce({ rows: [{}] }); // users FOR SHARE
+      q.mockResolvedValueOnce({ rows: roleName ? [{ name: roleName }] : [] });
+      if (roleName && roleName !== 'user') {
+        return;
+      }
       q.mockResolvedValueOnce({ rows: membership ? [membership] : [] });
       if (!membership || !membership.enabled) {
         return;
@@ -195,11 +180,11 @@ describe('UserGroup Model', () => {
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
       expect(mockClient.query).toHaveBeenNthCalledWith(
-        7,
+        8,
         expect.stringContaining('FROM user_groups WHERE user_id = $1 AND assignment_id = $2'),
         [USER_ID, ASSIGNMENT_ID]
       );
-      expect(mockClient.query).toHaveBeenNthCalledWith(9, expect.stringContaining('INSERT INTO user_groups'), [
+      expect(mockClient.query).toHaveBeenNthCalledWith(10, expect.stringContaining('INSERT INTO user_groups'), [
         USER_ID,
         GROUP_ID,
         ASSIGNMENT_ID,
@@ -217,7 +202,7 @@ describe('UserGroup Model', () => {
 
       const statements = sql();
       const membershipLock = statements.findIndex((s) => s.includes('FROM user_subjects') && s.includes('FOR UPDATE'));
-      const userLock = statements.findIndex((s) => s.includes('FROM users WHERE id = $1 FOR KEY SHARE'));
+      const userLock = statements.findIndex((s) => s.includes('FROM users WHERE id = $1 FOR SHARE'));
       const groupLock = statements.findIndex((s) => s.includes('FROM groups WHERE id = $1 FOR UPDATE'));
       const count = statements.findIndex((s) => s.includes('COUNT(*)::int'));
       const assignmentLock = statements.findIndex((s) => s.includes('FROM assignments') && s.includes('FOR SHARE'));
@@ -275,7 +260,17 @@ describe('UserGroup Model', () => {
 
       await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID)).rejects.toMatchObject({ statusCode: 403 });
       // The membership check must be the locked read, so suspension serializes with us
-      expect(mockClient.query).toHaveBeenNthCalledWith(5, expect.stringContaining('FOR UPDATE'), [USER_ID, SUBJECT_ID]);
+      expect(mockClient.query).toHaveBeenNthCalledWith(6, expect.stringContaining('FOR UPDATE'), [USER_ID, SUBJECT_ID]);
+    });
+
+    it.each(['admin', 'assignment_manager'])('throws 403 when the target is %s', async (roleName) => {
+      queue({ roleName });
+
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true })).rejects.toMatchObject({
+        statusCode: 403,
+        message: 'Admins and Assignment Managers cannot be assigned to a group',
+      });
+      expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
     });
 
     it('throws 409 when the user already has a group for the assignment and replace is false', async () => {
@@ -356,7 +351,8 @@ describe('UserGroup Model', () => {
         .mockResolvedValueOnce({}) // BEGIN
         .mockResolvedValueOnce({ rows: [hierarchyRow] })
         .mockResolvedValueOnce({ rows: [{ join_locked: false }] }) // assignment FOR SHARE
-        .mockResolvedValueOnce({ rows: [{}] }) // users FOR KEY SHARE
+        .mockResolvedValueOnce({ rows: [{}] }) // users FOR SHARE
+        .mockResolvedValueOnce({ rows: [{ name: 'user' }] })
         .mockResolvedValueOnce({ rows: [{ enabled: true }] })
         .mockResolvedValueOnce({ rows: [{ enabled: true }] }) // group lock
         .mockResolvedValueOnce({ rows: [] }) // existing membership
@@ -385,7 +381,8 @@ describe('UserGroup Model', () => {
         .mockResolvedValueOnce({}) // BEGIN
         .mockResolvedValueOnce({ rows: [hierarchyRow] })
         .mockResolvedValueOnce({ rows: [{ join_locked: joinLocked }] }) // assignment FOR SHARE
-        .mockResolvedValueOnce({ rows: [{}] }) // users FOR KEY SHARE
+        .mockResolvedValueOnce({ rows: [{}] }) // users FOR SHARE
+        .mockResolvedValueOnce({ rows: [{ name: 'user' }] })
         .mockResolvedValueOnce({ rows: [{ enabled: true }] }) // membership
         .mockResolvedValueOnce({ rows: [{ enabled: groupEnabled }] }); // group lock
     };
@@ -404,7 +401,7 @@ describe('UserGroup Model', () => {
 
       const sql = mockClient.query.mock.calls.map((c) => c[0]);
       const assignmentLock = sql.findIndex((q) => q.includes('FROM assignments') && q.includes('FOR SHARE'));
-      const userLock = sql.findIndex((q) => q.includes('FROM users') && q.includes('FOR KEY SHARE'));
+      const userLock = sql.findIndex((q) => q.includes('FROM users') && q.includes('FOR SHARE'));
       const membershipLock = sql.findIndex((q) => q.includes('FROM user_subjects') && q.includes('FOR UPDATE'));
       const groupLock = sql.findIndex((q) => q.includes('FROM groups') && q.includes('FOR UPDATE'));
       expect(assignmentLock).toBeGreaterThan(-1);
@@ -441,6 +438,7 @@ describe('UserGroup Model', () => {
         .mockResolvedValueOnce({ rows: [hierarchyRow] })
         .mockResolvedValueOnce({ rows: [{ join_locked: true }] }) // locked, but staff are exempt
         .mockResolvedValueOnce({ rows: [{}] })
+        .mockResolvedValueOnce({ rows: [{ name: 'user' }] })
         .mockResolvedValueOnce({ rows: [{ enabled: true }] })
         .mockResolvedValueOnce({ rows: [{ enabled: false }] }) // group disabled
         .mockResolvedValueOnce({ rows: [] }) // existing membership

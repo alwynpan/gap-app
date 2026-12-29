@@ -1398,7 +1398,7 @@ describe('Users Routes', () => {
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'Assignment 1' });
       Group.findById.mockResolvedValue({ id: GROUP_ID, assignment_id: ASSIGNMENT_ID, name: 'Group 1' });
       UserGroup.assignUserToGroup.mockResolvedValue();
-      UserGroup.remove.mockResolvedValue({ user_id: TARGET_USER_ID, assignment_id: ASSIGNMENT_ID });
+      UserGroup.removeFromGroup.mockResolvedValue({ user_id: TARGET_USER_ID, assignment_id: ASSIGNMENT_ID });
     };
 
     it('returns 400 for invalid UUID in :id param', async () => {
@@ -1524,11 +1524,11 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users/:id/group_put'](
-        makeGroupRequest({ assignmentId: ASSIGNMENT_ID, groupId: null }),
+        makeGroupRequest({ assignmentId: ASSIGNMENT_ID, groupId: null, expectedGroupId: GROUP_ID }),
         mockReply
       );
 
-      expect(UserGroup.remove).toHaveBeenCalledWith(TARGET_USER_ID, ASSIGNMENT_ID);
+      expect(UserGroup.removeFromGroup).toHaveBeenCalledWith(TARGET_USER_ID, ASSIGNMENT_ID, GROUP_ID);
       expect(UserGroup.assignUserToGroup).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'User removed from group',

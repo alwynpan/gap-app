@@ -1117,6 +1117,12 @@ function Users() {
                   <option value="assignment_manager">Assignment Manager</option>
                   <option value="admin">Admin</option>
                 </select>
+                {editingUser.roleName !== 'user' && editingUser.memberships.length > 0 && (
+                  <p className="mt-2 bg-yellow-50 border border-yellow-200 text-yellow-800 px-3 py-2 rounded-md text-sm">
+                    Saving this role removes the user from all their groups. Changing the role back does not restore
+                    them.
+                  </p>
+                )}
               </div>
             )}
             {isAdmin && editingUser.username !== 'admin' && (

@@ -710,9 +710,8 @@ describe('POST /api/groups/:id/join', () => {
     expect(rows).toHaveLength(0);
   });
 
-  it('a locked assignment blocks regular users but not an AM who is a subject member', async () => {
+  it('a locked assignment blocks regular users', async () => {
     const g = await createGroup({ assignmentId: assignment.id, name: 'LockedGroup' });
-    await addUserToSubject(am1.id, subject.id);
     await app.inject({
       method: 'PUT',
       url: `/api/assignments/${assignment.id}/join-lock`,
@@ -727,13 +726,25 @@ describe('POST /api/groups/:id/join', () => {
     });
     expect(userRes.statusCode).toBe(403);
     expect(JSON.parse(userRes.body).error).toMatch(/locked/i);
+  });
 
-    const amRes = await app.inject({
-      method: 'POST',
-      url: `/api/groups/${g.id}/join`,
-      headers: { authorization: `Bearer ${amToken}` },
-    });
-    expect(amRes.statusCode).toBe(200);
+  it('staff cannot join a group, even as a subject member who manages the assignment', async () => {
+    const g = await createGroup({ assignmentId: assignment.id, name: 'NoStaffGroup' });
+    await addUserToSubject(am1.id, subject.id);
+    const { rows: admins } = await getPool().query("SELECT id FROM users WHERE username = 'admin'");
+    await addUserToSubject(admins[0].id, subject.id);
+
+    for (const token of [amToken, adminToken]) {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/groups/${g.id}/join`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(JSON.parse(res.body).error).toBe('Admins and Assignment Managers cannot be assigned to a group');
+    }
+    const { rows } = await getPool().query('SELECT 1 FROM user_groups WHERE group_id = $1', [g.id]);
+    expect(rows).toHaveLength(0);
   });
 });
 

@@ -358,7 +358,8 @@ the whole account — to cut off a single subject only, use membership suspensio
 #### Suspending / re-enabling a subject membership
 
 Suspension is **per subject**: it removes a student's access to one subject without touching their account or their
-other subjects. It is available to Admins and to AMs managing an assignment in the subject.
+other subjects. It is available to Admins and to AMs managing an assignment in the subject. AMs can suspend and
+re-enable regular users only.
 
 1. Open **Subjects** → the subject → **Members** section.
 2. Click the **Suspend** (ban) icon on the member's row and confirm in the warning dialog.
@@ -489,9 +490,8 @@ user–group placements. The file contains `email` and `group name` columns, rea
 Each assignment has its own lock. When one is **locked**, regular users cannot join or leave groups in _that_
 assignment; other assignments are unaffected and continue as normal.
 
-The exemption is assignment-scoped. Admins are always exempt, and so is an assignment manager for the assignments they
-manage — but a manager who does not manage that assignment obeys its lock exactly like a student. Staff who are exempt
-can still place and remove members while it is locked.
+Admins, and the managers of that assignment, can still place and remove members while it is locked. Admins and
+Assignment Managers cannot join groups themselves.
 
 To toggle a lock:
 
@@ -516,6 +516,9 @@ and setting which assignments an Assignment Manager manages are all Admin-only o
 3. Click **Save**.
 
 > The built-in `admin` account's role cannot be changed.
+
+> **Warning:** Admins and Assignment Managers cannot be group members. If you change a user to one of these roles, they
+> are removed from all their groups. Changing the role back does not restore the groups.
 
 ### Disabling the admin account
 

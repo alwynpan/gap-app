@@ -191,6 +191,32 @@ describe('GET /api/users', () => {
     expect(bad.statusCode).toBe(400);
   });
 
+  it('applies assignmentId, alone and together with groupId', async () => {
+    const sibling = await createAssignment({ subjectId: subject1.id, name: 'A1b' });
+    const g = await createGroup({ assignmentId: assignment1.id, name: 'InA1' });
+    const siblingGroup = await createGroup({ assignmentId: sibling.id, name: 'InA1b' });
+    await addUserToGroup(user1.id, g.id, assignment1.id);
+    const other = await createUser({ username: 'other', email: 'other@test.com' });
+    await addUserToSubject(other.id, subject2.id);
+
+    const list = async (query) => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/users?${query}`,
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      expect(res.statusCode).toBe(200);
+      return JSON.parse(res.body).users.map((u) => u.username);
+    };
+
+    expect(await list(`assignmentId=${assignment1.id}`)).toEqual(['user1']);
+    expect(await list(`assignmentId=${assignment2.id}`)).toEqual(['other']);
+    expect(await list(`assignmentId=${assignment1.id}&groupId=${g.id}`)).toEqual(['user1']);
+    // user1 is in the group and in the subject, but the group is not in this assignment
+    expect(await list(`assignmentId=${sibling.id}&groupId=${g.id}`)).toEqual([]);
+    expect(await list(`assignmentId=${assignment1.id}&groupId=${siblingGroup.id}`)).toEqual([]);
+  });
+
   it('groupId=none with assignmentId returns enrolled-but-ungrouped users', async () => {
     const g = await createGroup({ assignmentId: assignment1.id, name: 'SomeGroup' });
     await addUserToGroup(user1.id, g.id, assignment1.id);
@@ -891,6 +917,34 @@ describe('PUT /api/users/:id', () => {
     });
     expect(JSON.parse(getRes.body).user.role_name).toBe('assignment_manager');
   });
+
+  it('removes all groups when a user becomes staff, and only then', async () => {
+    const g1 = await createGroup({ assignmentId: assignment1.id, name: 'BeforePromotion1' });
+    const g2 = await createGroup({ assignmentId: assignment2.id, name: 'BeforePromotion2' });
+    const bystander = await createUser({ username: 'bystander', email: 'bystander@test.com' });
+    await addUserToSubject(user1.id, subject2.id);
+    await addUserToSubject(bystander.id, subject1.id);
+    await addUserToGroup(user1.id, g1.id, assignment1.id);
+    await addUserToGroup(user1.id, g2.id, assignment2.id);
+    await addUserToGroup(bystander.id, g1.id, assignment1.id);
+    const count = async (table, id) =>
+      (await getPool().query(`SELECT COUNT(*)::int AS c FROM ${table} WHERE user_id = $1`, [id])).rows[0].c;
+    const edit = (payload) =>
+      app.inject({
+        method: 'PUT',
+        url: `/api/users/${user1.id}`,
+        headers: { authorization: `Bearer ${adminToken}` },
+        payload: { email: user1.email, firstName: 'Test', lastName: 'User', ...payload },
+      });
+
+    expect((await edit({ role: 'user', enabled: true })).statusCode).toBe(200);
+    expect(await count('user_groups', user1.id)).toBe(2);
+
+    expect((await edit({ role: 'assignment_manager' })).statusCode).toBe(200);
+    expect(await count('user_groups', user1.id)).toBe(0);
+    expect(await count('user_subjects', user1.id)).toBe(2);
+    expect(await count('user_groups', bystander.id)).toBe(1);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -918,12 +972,65 @@ describe('PUT /api/users/:id/group', () => {
       method: 'PUT',
       url: `/api/users/${user1.id}/group`,
       headers: { authorization: `Bearer ${adminToken}` },
-      payload: { assignmentId: assignment1.id, groupId: null },
+      payload: { assignmentId: assignment1.id, groupId: null, expectedGroupId: g.id },
     });
     expect(res.statusCode).toBe(200);
     const db = getPool();
     const rows = await db.query('SELECT COUNT(*)::int AS c FROM user_groups WHERE user_id = $1', [user1.id]);
     expect(rows.rows[0].c).toBe(0);
+  });
+
+  it('keeps a newer placement when the removal names an earlier group', async () => {
+    const shown = await createGroup({ assignmentId: assignment1.id, name: 'ShownOnPage' });
+    const current = await createGroup({ assignmentId: assignment1.id, name: 'MovedTo' });
+    await addUserToGroup(user1.id, current.id, assignment1.id);
+
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/users/${user1.id}/group`,
+      headers: { authorization: `Bearer ${amToken}` },
+      payload: { assignmentId: assignment1.id, groupId: null, expectedGroupId: shown.id },
+    });
+
+    expect(res.statusCode).toBe(409);
+    const { rows } = await getPool().query('SELECT group_id FROM user_groups WHERE user_id = $1', [user1.id]);
+    expect(rows).toEqual([{ group_id: current.id }]);
+  });
+
+  it.each(['admin', 'assignment_manager'])('refuses to place an enrolled %s, for admins and managers', async (role) => {
+    const g = await createGroup({ assignmentId: assignment1.id, name: 'StudentsOnly' });
+    const staff = await createUser({ username: 'staffmember', email: 'staffmember@test.com', role });
+    await addUserToSubject(staff.id, subject1.id);
+
+    for (const token of [adminToken, amToken]) {
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/users/${staff.id}/group`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { assignmentId: assignment1.id, groupId: g.id },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(JSON.parse(res.body).error).toBe('Admins and Assignment Managers cannot be assigned to a group');
+    }
+    const { rows } = await getPool().query('SELECT 1 FROM user_groups WHERE user_id = $1', [staff.id]);
+    expect(rows).toHaveLength(0);
+  });
+
+  it('can still remove staff who are already in a group', async () => {
+    const g = await createGroup({ assignmentId: assignment1.id, name: 'OldStaffGroup' });
+    const staff = await createUser({ username: 'oldstaff', email: 'oldstaff@test.com', role: 'assignment_manager' });
+    await addUserToGroup(staff.id, g.id, assignment1.id);
+
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/users/${staff.id}/group`,
+      headers: { authorization: `Bearer ${amToken}` },
+      payload: { assignmentId: assignment1.id, groupId: null, expectedGroupId: g.id },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const { rows } = await getPool().query('SELECT 1 FROM user_groups WHERE user_id = $1', [staff.id]);
+    expect(rows).toHaveLength(0);
   });
 
   it('managing AM can place users; unmanaged AM gets 403', async () => {
@@ -947,8 +1054,13 @@ describe('PUT /api/users/:id/group', () => {
     expect(forbidden.statusCode).toBe(403);
   });
 
-  it('returns 400 when body is missing assignmentId or groupId', async () => {
-    for (const payload of [{}, { groupId: null }, { assignmentId: assignment1.id }]) {
+  it('returns 400 when body is missing assignmentId, groupId, or the group to remove from', async () => {
+    for (const payload of [
+      {},
+      { groupId: null },
+      { assignmentId: assignment1.id },
+      { assignmentId: assignment1.id, groupId: null },
+    ]) {
       const res = await app.inject({
         method: 'PUT',
         url: `/api/users/${user1.id}/group`,
@@ -984,7 +1096,11 @@ describe('PUT /api/users/:id/group', () => {
       method: 'PUT',
       url: `/api/users/${user1.id}/group`,
       headers: { authorization: `Bearer ${adminToken}` },
-      payload: { assignmentId: '00000000-0000-0000-0000-000000000000', groupId: null },
+      payload: {
+        assignmentId: '00000000-0000-0000-0000-000000000000',
+        groupId: null,
+        expectedGroupId: '00000000-0000-0000-0000-000000000000',
+      },
     });
     expect(missingAssignment.statusCode).toBe(404);
   });

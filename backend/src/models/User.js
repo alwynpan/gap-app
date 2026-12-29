@@ -33,21 +33,28 @@ class User {
       conditions.push(`EXISTS (SELECT 1 FROM user_subjects us WHERE us.user_id = u.id AND us.subject_id = $${idx++})`);
       values.push(filters.subjectId);
     }
-    if (filters.assignmentId && filters.groupId === 'none') {
-      // Enrolled in the assignment's subject but not in any group for that assignment
+    if (filters.assignmentId) {
+      // Enrolled in the assignment's subject
       conditions.push(
         `EXISTS (SELECT 1 FROM user_subjects us
                  JOIN assignments a ON a.subject_id = us.subject_id
                  WHERE us.user_id = u.id AND a.id = $${idx++})`
       );
       values.push(filters.assignmentId);
+    }
+    if (filters.assignmentId && filters.groupId === 'none') {
       conditions.push(
         `NOT EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id = u.id AND ug.assignment_id = $${idx++})`
       );
       values.push(filters.assignmentId);
     } else if (filters.groupId && filters.groupId !== 'none') {
-      conditions.push(`EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id = u.id AND ug.group_id = $${idx++})`);
+      let groupCondition = `ug.group_id = $${idx++}`;
       values.push(filters.groupId);
+      if (filters.assignmentId) {
+        groupCondition += ` AND ug.assignment_id = $${idx++}`;
+        values.push(filters.assignmentId);
+      }
+      conditions.push(`EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id = u.id AND ${groupCondition})`);
     }
     if (filters.managedBy) {
       // Assignment-manager scoping: users enrolled in subjects containing
@@ -210,6 +217,8 @@ class User {
 
   /**
    * Update a user, refusing to disable or demote the last enabled admin.
+   * Changing the role to a staff role also removes the user from all groups,
+   * because only regular users can be group members.
    *
    * @throws {Error} statusCode 400 when no enabled admin would remain.
    */
@@ -269,6 +278,13 @@ class User {
         const err = new Error('Cannot disable or demote the last enabled admin account');
         err.statusCode = 400;
         throw err;
+      }
+      if (updates.roleId !== undefined) {
+        await client.query(
+          `DELETE FROM user_groups
+           WHERE user_id = $1 AND EXISTS (SELECT 1 FROM roles WHERE id = $2 AND name <> 'user')`,
+          [id, updates.roleId]
+        );
       }
       await client.query('COMMIT');
       return result.rows[0] || null;

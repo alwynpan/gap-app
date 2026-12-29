@@ -121,26 +121,33 @@ import with `conflictAction: 'overwrite'` may only overwrite accounts already in
 before the request, so the import's own enrolment cannot manufacture authorization. Immediate group placement on
 `POST /users` requires managing that exact assignment, not merely one in the same subject.
 
+Only users with the `user` role can be group members. `UserGroup.assignUserToGroup` enforces this for every caller, and
+`User.update` deletes a user's group memberships when their role changes to a staff role. Staff already in a group can
+still leave or be removed. `PUT /users/:id/group` with `groupId: null` requires `expectedGroupId` and returns 409 if the
+user was moved, so a stale page cannot remove a newer placement.
+
 Per-subject suspension (`user_subjects.enabled`, migration 014, `PUT /subjects/:id/users/:userId`): suspending deletes
 the member's group memberships within that subject (not restored on re-enable); suspended members are hidden from their
 own session (`/auth/me`) and treated as non-members by all scope checks, but staff still see them in
-`GET /subjects/:id/users` with `membership_enabled: false`.
+`GET /subjects/:id/users` with `membership_enabled: false`. Assignment managers may suspend or re-enable regular users
+only; admins may also do this for staff.
 
 Group joining is locked per assignment (`assignments.join_locked`, migration 017, `PUT /assignments/:id/join-lock`) —
 admin or that assignment's manager only. This replaced a global `config` row that any assignment manager could flip; the
-`config` routes and model were removed with it. The lock exemption is assignment-scoped: an AM who does not manage that
-assignment obeys it like a student. Self-service join/leave re-reads the lock inside the write transaction
-(`enforcePolicy`), so a lock committed mid-request still applies.
+`config` routes and model were removed with it. The lock exemption (staff placement, removal and leaving) is
+assignment-scoped: an AM who does not manage that assignment obeys it like a student. Self-service join/leave re-reads
+the lock inside the write transaction (`enforcePolicy`), so a lock committed mid-request still applies.
 
 `POST /subjects/:id/users` never re-enables a suspended membership — re-enabling is a deliberate action — so it returns
 a breakdown (`added` / `alreadyEnrolled` / `suspended`) and a message naming the suspended count rather than a bare
 success.
 
-Concurrency: `UserGroup.assignUserToGroup` locks `users` (FOR KEY SHARE, matching the order a user deletion takes), then
-the `user_subjects` row, then the `groups` row, and only then counts members in a _separate_ statement. Counting inside
-the locking SELECT reads the pre-lock snapshot, so two concurrent joins both saw stale capacity and exceeded
-`max_members`. `Subject.setMemberEnabled`/`removeUser` and `Group.updateWithCapacityCheck` take the same locks in the
-same order.
+Concurrency: `UserGroup.assignUserToGroup` locks the `assignments` row (FOR SHARE), then `users` (FOR SHARE, which also
+holds off a role change; same order as a user deletion), then the `user_subjects` row, then the `groups` row, and only
+then counts members in a _separate_ statement. Counting inside the locking SELECT reads the pre-lock snapshot, so two
+concurrent joins both saw stale capacity and exceeded `max_members`. Other writers lock only part of this list, always
+in the same order: `Subject.setMemberEnabled` takes `users` (assignment-manager callers only) then `user_subjects`,
+`Subject.removeUser` starts at `user_subjects`, and `Group.updateWithCapacityCheck` takes only `groups`.
 
 Identity is case-insensitive for both username (migration 012) and email (migration 015), with `LOWER()` unique indexes
 and lowercasing at the Zod boundary. Migration 016 adds the same for subject/assignment/group names, which the models

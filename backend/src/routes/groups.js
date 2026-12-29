@@ -14,10 +14,10 @@ const { logger } = require('../utils/logger');
 const MAX_BULK_DELETE = 2000;
 
 /**
- * Whether the caller is exempt from an assignment's join lock.
+ * Whether the caller may leave a group while the assignment is locked.
  *
- * Scoped, not role-wide: an AM who does not manage THIS assignment is an
- * ordinary participant here and must obey its lock, exactly like a student.
+ * Scoped, not role-wide: an AM who does not manage THIS assignment must obey
+ * its lock, exactly like a student.
  */
 async function isLockExempt(request, assignmentId) {
   const { role, id: userId } = request.user;
@@ -28,17 +28,14 @@ async function isLockExempt(request, assignmentId) {
 }
 
 /**
- * Reject a non-exempt caller when the assignment is locked.
+ * Reject the caller when the assignment is locked.
  *
  * This is a fast path for a clear error message; the model re-checks the lock
  * inside the write transaction, which is what actually closes the race.
  *
  * @returns {Promise<boolean>} false when the caller has been rejected.
  */
-async function assertJoinUnlocked(request, reply, assignmentId, exempt) {
-  if (exempt) {
-    return true;
-  }
+async function assertJoinUnlocked(reply, assignmentId) {
   const assignment = await Assignment.findById(assignmentId);
   if (assignment?.join_locked) {
     reply
@@ -397,7 +394,7 @@ async function groupsRoutes(fastify, _options) {
     }
   );
 
-  // Join a group (any authenticated user)
+  // Join a group (regular users only; the model rejects staff)
   fastify.post(
     '/groups/:id/join',
     {
@@ -425,18 +422,17 @@ async function groupsRoutes(fastify, _options) {
         }
 
         // Join lock is per assignment; staff may still place members while locked.
-        const exempt = await isLockExempt(request, group.assignment_id);
-        const unlocked = await assertJoinUnlocked(request, reply, group.assignment_id, exempt);
+        const unlocked = await assertJoinUnlocked(reply, group.assignment_id);
         if (!unlocked) {
           return reply;
         }
 
         // Assign user to group inside a transaction with row-level lock; the model
-        // enforces subject membership (403), one-group-per-assignment (409), and
+        // enforces the regular user role and subject membership (403), one-group-per-assignment (409), and
         // capacity (409) via errors carrying a statusCode.
         // enforcePolicy: the lock/enabled checks above are a fast path for a clear
         // error message; the transaction re-checks them from the locked rows.
-        await UserGroup.assignUserToGroup(userId, groupId, { replace: false, enforcePolicy: !exempt });
+        await UserGroup.assignUserToGroup(userId, groupId, { replace: false, enforcePolicy: true });
 
         return reply.send({ message: 'Successfully joined group', groupId, groupName: group.name });
       } catch (error) {
@@ -473,7 +469,7 @@ async function groupsRoutes(fastify, _options) {
         }
 
         const exempt = await isLockExempt(request, group.assignment_id);
-        const unlocked = await assertJoinUnlocked(request, reply, group.assignment_id, exempt);
+        const unlocked = exempt || (await assertJoinUnlocked(reply, group.assignment_id));
         if (!unlocked) {
           return reply;
         }
