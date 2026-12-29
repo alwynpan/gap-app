@@ -137,6 +137,49 @@ describe('POST /api/auth/login', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  // The token still claims admin; the database says otherwise. Authorization
+  // must follow the database, or a demotion takes effect only at token expiry.
+  it('an admin token stops working the moment the account is demoted', async () => {
+    const db = getPool();
+    const demoted = await createUser({ username: 'wasadmin', email: 'wasadmin@test.com', role: 'admin' });
+    const token = await loginAs(app, 'wasadmin', 'TestPass123!');
+
+    const before = await app.inject({
+      method: 'GET',
+      url: '/api/users',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(before.statusCode).toBe(200);
+
+    await db.query(`UPDATE users SET role_id = (SELECT id FROM roles WHERE name = 'user') WHERE id = $1`, [demoted.id]);
+
+    const after = await app.inject({
+      method: 'GET',
+      url: '/api/users',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(after.statusCode).toBe(403);
+  });
+
+  // The mirror case: a promotion must also apply without re-issuing the token.
+  it('a user token gains admin access the moment the account is promoted', async () => {
+    const db = getPool();
+    const promoted = await createUser({ username: 'willadmin', email: 'willadmin@test.com', role: 'user' });
+    const token = await loginAs(app, 'willadmin', 'TestPass123!');
+
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/users', headers: { authorization: `Bearer ${token}` } })).statusCode
+    ).toBe(403);
+
+    await db.query(`UPDATE users SET role_id = (SELECT id FROM roles WHERE name = 'admin') WHERE id = $1`, [
+      promoted.id,
+    ]);
+
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/users', headers: { authorization: `Bearer ${token}` } })).statusCode
+    ).toBe(200);
+  });
+
   it('returns 401 for disabled user', async () => {
     await createUser({ username: 'disableduser', email: 'disabled@test.com', enabled: false });
     const res = await app.inject({

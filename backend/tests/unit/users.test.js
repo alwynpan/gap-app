@@ -3448,17 +3448,20 @@ describe('Users Routes', () => {
       );
     });
 
-    it('protects admin/assignment_manager accounts from overwrite', async () => {
+    it.each([
+      ['admin', 'admin'],
+      ['assignment_manager', 'peeram'],
+    ])('protects a %s account from overwrite', async (roleName, username) => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
       Role.findByName.mockResolvedValue({ id: 'r1', name: 'user' });
       User.findByUsernames.mockResolvedValue([
         {
           id: 'u2',
-          username: 'admin',
-          email: 'admin@test.com',
+          username,
+          email: `${username}@test.com`,
           student_id: null,
-          role_name: 'admin',
+          role_name: roleName,
         },
       ]);
       const usersRoutes = require('../../src/routes/users');
@@ -3467,7 +3470,7 @@ describe('Users Routes', () => {
 
       await handlers['/users/import_post'](
         makeImportRequest({
-          users: [{ username: 'admin', email: 'admin@test.com', firstName: 'Ad', lastName: 'Min' }],
+          users: [{ username, email: `${username}@test.com`, firstName: 'Ad', lastName: 'Min' }],
           conflictAction: 'overwrite',
         }),
         mockReply
@@ -3480,7 +3483,7 @@ describe('Users Routes', () => {
         errors: [
           {
             row: 1,
-            identifier: 'admin',
+            identifier: username,
             reason: 'Cannot overwrite admin or assignment manager account',
           },
         ],
