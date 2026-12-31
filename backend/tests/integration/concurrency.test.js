@@ -206,7 +206,7 @@ describe('Concurrent group placement', () => {
       group = await createGroup({ assignmentId: assignment.id, name: 'PromoteRace', maxMembers: 5 });
       student = await createUser({ username: 'student', email: 'student@test.com', role: 'user' });
       await addUserToSubject(student.id, subject.id);
-      const { rows } = await getPool().query(`SELECT id FROM roles WHERE name = 'assignment_manager'`);
+      const { rows } = await getPool().query(`SELECT id FROM roles WHERE name = 'subject_manager'`);
       managerRoleId = rows[0].id;
     });
 
@@ -272,23 +272,55 @@ describe('Concurrent group placement', () => {
 describe('Concurrent manager assignment', () => {
   jest.setTimeout(60000);
 
-  // Without the assignment lock both replacements delete first, then both
-  // insert, and the assignment ends with managers nobody asked for.
+  // Without the subject lock both replacements delete first, then both
+  // insert, and the subject ends with managers nobody asked for.
   it('keeps only the last set when two replacements race', async () => {
-    const a = await createUser({ username: 'am_a', email: 'am_a@test.com', role: 'assignment_manager' });
-    const b = await createUser({ username: 'am_b', email: 'am_b@test.com', role: 'assignment_manager' });
+    const a = await createUser({ username: 'am_a', email: 'am_a@test.com', role: 'subject_manager' });
+    const b = await createUser({ username: 'am_b', email: 'am_b@test.com', role: 'subject_manager' });
 
     const results = await raceOnLock(
-      'SELECT 1 FROM assignments WHERE id = $1 FOR UPDATE',
-      [assignment.id],
-      [() => Assignment.setManagers(assignment.id, [a.id]), () => Assignment.setManagers(assignment.id, [b.id])]
+      'SELECT 1 FROM subjects WHERE id = $1 FOR UPDATE',
+      [subject.id],
+      [() => Subject.setManagers(subject.id, [a.id]), () => Subject.setManagers(subject.id, [b.id])]
     );
 
     expect(results.every((r) => r.ok)).toBe(true);
-    const { rows } = await getPool().query('SELECT user_id FROM assignment_managers WHERE assignment_id = $1', [
-      assignment.id,
-    ]);
-    expect(rows).toEqual([{ user_id: b.id }]);
+    expect((await Subject.getManagers(subject.id)).map((m) => m.id)).toEqual([b.id]);
+  });
+
+  describe('when a role change races an update of the managers', () => {
+    let manager;
+    let userRoleId;
+
+    beforeEach(async () => {
+      manager = await createUser({ username: 'am_x', email: 'am_x@test.com', role: 'subject_manager' });
+      const { rows } = await getPool().query(`SELECT id FROM roles WHERE name = 'user'`);
+      userRoleId = rows[0].id;
+    });
+
+    const demote = () => User.update(manager.id, { roleId: userRoleId });
+    const writers = [
+      ['the managers dialog', () => Subject.setManagers(subject.id, [manager.id])],
+      ['account creation', () => Subject.addManagedSubjects(manager.id, [subject.id])],
+    ];
+    const race = (contenders) => raceOnLock('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [manager.id], contenders);
+
+    it.each(writers)('refuses an update from %s when the role change commits first', async (_source, choose) => {
+      const [demotion, update] = await race([demote, choose]);
+
+      expect(demotion.ok).toBe(true);
+      expect(update.ok).toBe(false);
+      expect(update.err.statusCode).toBe(400);
+      expect(await Subject.getManagers(subject.id)).toEqual([]);
+    });
+
+    it.each(writers)('clears a subject from %s when the update commits first', async (_source, choose) => {
+      const [update, demotion] = await race([choose, demote]);
+
+      expect(update.ok).toBe(true);
+      expect(demotion.ok).toBe(true);
+      expect(await Subject.getManagers(subject.id)).toEqual([]);
+    });
   });
 
   // A bulk delete that locks users in storage order holds the second manager
@@ -303,7 +335,7 @@ describe('Concurrent manager assignment', () => {
       const { id: generatedId } = await createUser({
         username: name,
         email: `${name}@test.com`,
-        role: 'assignment_manager',
+        role: 'subject_manager',
       });
       await getPool().query('UPDATE users SET id = $1 WHERE id = $2', [id, generatedId]);
     }
@@ -311,7 +343,7 @@ describe('Concurrent manager assignment', () => {
     const results = await raceOnLock(
       'SELECT 1 FROM users WHERE id = $1 FOR UPDATE',
       [lowId],
-      [() => Assignment.setManagers(assignment.id, ids), () => User.deleteMany(ids)]
+      [() => Subject.setManagers(subject.id, ids), () => User.deleteMany(ids)]
     );
 
     expect(results).toEqual([expect.objectContaining({ ok: true }), expect.objectContaining({ ok: true })]);

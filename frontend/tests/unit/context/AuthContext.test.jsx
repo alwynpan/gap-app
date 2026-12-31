@@ -39,14 +39,14 @@ function TestHarness() {
     token,
     isAuthenticated,
     isAdmin,
-    isAssignmentManager,
+    isSubjectManager,
     login,
     register,
     logout,
     refreshUser,
     registrationEnabled,
     memberships,
-    managedAssignmentIds,
+    managedSubjectIds,
     currentSubjectId,
     setCurrentSubject,
   } = useAuth();
@@ -68,11 +68,11 @@ function TestHarness() {
       <div data-testid="token">{token ?? 'none'}</div>
       <div data-testid="user">{user?.username ?? 'none'}</div>
       <div data-testid="is-admin">{isAdmin ? 'yes' : 'no'}</div>
-      <div data-testid="is-assignment-manager">{isAssignmentManager ? 'yes' : 'no'}</div>
+      <div data-testid="is-subject-manager">{isSubjectManager ? 'yes' : 'no'}</div>
       <div data-testid="registration-enabled">{registrationEnabled ? 'yes' : 'no'}</div>
       <div data-testid="memberships-count">{memberships.length}</div>
       <div data-testid="membership-groups">{memberships.map((m) => m.group_name).join(',') || 'none'}</div>
-      <div data-testid="managed-assignment-ids">{managedAssignmentIds.join(',') || 'none'}</div>
+      <div data-testid="managed-subject-ids">{managedSubjectIds.join(',') || 'none'}</div>
       <div data-testid="current-subject">{currentSubjectId ?? 'none'}</div>
       <button onClick={handleLogin}>Login</button>
       <button onClick={handleRegister}>Register</button>
@@ -162,7 +162,7 @@ describe('AuthContext', () => {
     // Derived fields default to empty when there is no user
     expect(screen.getByTestId('memberships-count')).toHaveTextContent('0');
     expect(screen.getByTestId('membership-groups')).toHaveTextContent('none');
-    expect(screen.getByTestId('managed-assignment-ids')).toHaveTextContent('none');
+    expect(screen.getByTestId('managed-subject-ids')).toHaveTextContent('none');
     // /auth/config is always fetched on mount; /auth/me is only called when a token exists
     expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/auth/me'));
   });
@@ -175,12 +175,12 @@ describe('AuthContext', () => {
         data: {
           user: {
             username: 'alice',
-            role: 'assignment_manager',
+            role: 'subject_manager',
             subjects: [{ id: 's1', name: 'Software Modelling' }],
             memberships: [],
-            managedAssignments: [
-              { id: 'as1', name: 'Assignment 1', subject_id: 's1', subject_name: 'Software Modelling' },
-              { id: 'as2', name: 'Assignment 2', subject_id: 's1', subject_name: 'Software Modelling' },
+            managedSubjects: [
+              { id: 's1', name: 'Software Modelling' },
+              { id: 's2', name: 'Databases' },
             ],
           },
         },
@@ -198,12 +198,12 @@ describe('AuthContext', () => {
 
     expect(screen.getByTestId('user')).toHaveTextContent('alice');
     expect(screen.getByTestId('is-admin')).toHaveTextContent('no');
-    expect(screen.getByTestId('is-assignment-manager')).toHaveTextContent('yes');
-    expect(screen.getByTestId('managed-assignment-ids')).toHaveTextContent('as1,as2');
+    expect(screen.getByTestId('is-subject-manager')).toHaveTextContent('yes');
+    expect(screen.getByTestId('managed-subject-ids')).toHaveTextContent('s1,s2');
     expect(screen.getByTestId('memberships-count')).toHaveTextContent('0');
   });
 
-  it('derives memberships and managedAssignmentIds from the user object', async () => {
+  it('derives memberships and managedSubjectIds from the user object', async () => {
     localStorage.setItem('token', 'existing-token');
     api.get
       .mockResolvedValueOnce({ data: { registrationEnabled: false } }) // /auth/config on mount
@@ -231,7 +231,7 @@ describe('AuthContext', () => {
                 group_name: 'Team Beta',
               },
             ],
-            managedAssignments: [{ id: 'as9', name: 'Managed', subject_id: 's1', subject_name: 'Software Modelling' }],
+            managedSubjects: [{ id: 's9', name: 'Managed' }],
           },
         },
       }); // /auth/me on mount
@@ -248,7 +248,7 @@ describe('AuthContext', () => {
 
     expect(screen.getByTestId('memberships-count')).toHaveTextContent('2');
     expect(screen.getByTestId('membership-groups')).toHaveTextContent('Team Alpha,Team Beta');
-    expect(screen.getByTestId('managed-assignment-ids')).toHaveTextContent('as9');
+    expect(screen.getByTestId('managed-subject-ids')).toHaveTextContent('s9');
   });
 
   it('defaults derived fields to empty arrays when user lacks membership fields', async () => {
@@ -269,7 +269,7 @@ describe('AuthContext', () => {
 
     expect(screen.getByTestId('memberships-count')).toHaveTextContent('0');
     expect(screen.getByTestId('membership-groups')).toHaveTextContent('none');
-    expect(screen.getByTestId('managed-assignment-ids')).toHaveTextContent('none');
+    expect(screen.getByTestId('managed-subject-ids')).toHaveTextContent('none');
   });
 
   it('clears invalid token when /auth/me fails', async () => {
@@ -296,7 +296,7 @@ describe('AuthContext', () => {
       role: 'normal_user',
       subjects: [],
       memberships: [],
-      managedAssignments: [],
+      managedSubjects: [],
     };
     // /auth/config on mount (no token yet), then /auth/me after token is set by login
     api.get
@@ -564,7 +564,7 @@ describe('currentSubjectId management', () => {
       .mockResolvedValueOnce({ data: { registrationEnabled: false } }) // /auth/config on mount
       .mockResolvedValueOnce({
         data: {
-          user: { username: 'carol', role: 'user', subjects, memberships: [], managedAssignments: [] },
+          user: { username: 'carol', role: 'user', subjects, memberships: [], managedSubjects: [] },
         },
       }); // /auth/me on mount
   }
@@ -687,7 +687,7 @@ describe('currentSubjectId management', () => {
             role: 'user',
             subjects: [SUBJECT_1, SUBJECT_2],
             memberships: [],
-            managedAssignments: [],
+            managedSubjects: [],
           },
         },
       }) // /auth/me on mount
@@ -698,7 +698,7 @@ describe('currentSubjectId management', () => {
             role: 'user',
             subjects: [SUBJECT_1, SUBJECT_3],
             memberships: [],
-            managedAssignments: [],
+            managedSubjects: [],
           },
         },
       }); // refreshUser

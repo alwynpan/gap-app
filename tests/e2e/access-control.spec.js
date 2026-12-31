@@ -46,7 +46,7 @@ test.describe('Access control', () => {
     });
 
     test('enrolled user is still redirected from /subjects to /dashboard', async ({ page }) => {
-      // Subject membership grants API read access but not the admin/AM pages.
+      // Subject membership grants API read access but not the admin/SM pages.
       const rows = await query("SELECT id FROM users WHERE username = 'regularuser'");
       const { subject } = await createHierarchy({ subjectName: 'Enrolled Subject', assignmentName: 'A1' });
       await addUserToSubject(rows[0].id, subject.id);
@@ -60,9 +60,9 @@ test.describe('Access control', () => {
     });
   });
 
-  test.describe('Assignment manager', () => {
+  test.describe('Subject manager', () => {
     test.beforeEach(async ({ page }) => {
-      await createUser({ username: 'amuser', email: 'am@test.com', role: 'assignment_manager' });
+      await createUser({ username: 'amuser', email: 'am@test.com', role: 'subject_manager' });
       await loginAs(page, 'amuser');
     });
 

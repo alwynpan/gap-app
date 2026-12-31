@@ -109,14 +109,14 @@ export const createUserSchema = z
     firstName: nameSchema('First name'),
     lastName: nameSchema('Last name'),
     studentId: studentIdSchema,
-    role: z.enum(['admin', 'assignment_manager', 'user']).optional(),
+    role: z.enum(['admin', 'subject_manager', 'user']).optional(),
     // role 'user': subjects to enrol in, plus optional immediate group
     // placement (assignment ∈ subjectIds — enforced by the backend).
     subjectIds: uuidArraySchema.optional(),
     assignmentId: z.preprocess((v) => (v === '' ? null : v), z.string().uuid().optional().nullable()),
     groupId: z.preprocess((v) => (v === '' ? null : v), z.string().uuid().optional().nullable()),
-    // role 'assignment_manager': assignments the new AM will manage.
-    assignmentIds: uuidArraySchema.optional(),
+    // role 'subject_manager': subjects the new manager will manage.
+    managedSubjectIds: uuidArraySchema.optional(),
     sendSetupEmail: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
@@ -135,7 +135,7 @@ export const updateUserSchema = z.object({
   lastName: nameSchema('Last name').optional().nullable(),
   studentId: studentIdSchema,
   enabled: z.boolean().optional(),
-  role: z.enum(['admin', 'assignment_manager', 'user']).optional(),
+  role: z.enum(['admin', 'subject_manager', 'user']).optional(),
 });
 
 export const changePasswordSchema = z.object({

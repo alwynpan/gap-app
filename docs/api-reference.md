@@ -9,7 +9,7 @@ Authorization: Bearer <jwt-token>
 ```
 
 JWT tokens carry identity claims only: `{ id, username, email, role }`. Hierarchy data (subjects, group memberships,
-managed assignments) is returned by `POST /api/auth/login` and `GET /api/auth/me`, not embedded in the token.
+managed subjects) is returned by `POST /api/auth/login` and `GET /api/auth/me`, not embedded in the token.
 
 The data model is a Subject → Assignment → Group hierarchy: subjects contain assignments, assignments contain groups.
 Users enrol in subjects (many-to-many) and may belong to **at most one group per assignment**. A user can only be placed
@@ -19,15 +19,15 @@ in a group if they are a member of the group's parent subject — this applies t
 
 ## Legend
 
-| Symbol | Meaning                     |
-| ------ | --------------------------- |
-| Public | No authentication required  |
-| Auth   | Any authenticated user      |
-| AM+    | Assignment Manager or Admin |
-| Admin  | Admin only                  |
+| Symbol | Meaning                    |
+| ------ | -------------------------- |
+| Public | No authentication required |
+| Auth   | Any authenticated user     |
+| SM+    | Subject Manager or Admin   |
+| Admin  | Admin only                 |
 
-Assignment Manager access is **scoped**: an AM can only act on assignments they manage (via the `assignment_managers`
-mapping). Where an endpoint says "Admin or managing AM", a non-managing AM receives `403`.
+Subject Manager access is **scoped**: an SM can only act in subjects they manage (via the `subject_managers` mapping),
+and there in every assignment. Where an endpoint says "Admin or managing SM", a non-managing SM receives `403`.
 
 ---
 
@@ -142,15 +142,15 @@ Rate limit: 5 req/min (production).
     "studentId": "S12345",
     "subjects": [{ "id": "uuid", "name": "COMP10001" }],
     "memberships": [{ "subject_id": "uuid", "assignment_id": "uuid", "group_id": "uuid", "group_name": "Group A" }],
-    "managedAssignments": []
+    "managedSubjects": []
   }
 }
 ```
 
 `subjects` lists the subjects the user is enrolled in, `memberships` lists their per-assignment group placements, and
-`managedAssignments` lists the assignments an assignment manager manages (always `[]` for other roles). Suspended
-subject memberships (see `PUT /api/subjects/:id/users/:userId`) are excluded — a suspended member does not see that
-subject in their own session.
+`managedSubjects` lists the subjects a subject manager manages, as `{ id, name }` (always `[]` for other roles).
+Suspended subject memberships (see `PUT /api/subjects/:id/users/:userId`) are excluded — a suspended member does not see
+that subject in their own session.
 
 **Errors**
 
@@ -182,7 +182,7 @@ Stateless logout (client discards the token).
 ### `GET /api/auth/me`
 
 Returns fresh user data from the database (not stale JWT claims), including subject enrolments, group memberships, and
-managed assignments.
+managed subjects.
 
 | Access | Auth |
 | ------ | ---- |
@@ -201,7 +201,7 @@ managed assignments.
     "studentId": "S12345",
     "subjects": [{ "id": "uuid", "name": "COMP10001" }],
     "memberships": [{ "subject_id": "uuid", "assignment_id": "uuid", "group_id": "uuid", "group_name": "Group A" }],
-    "managedAssignments": []
+    "managedSubjects": []
   }
 }
 ```
@@ -264,8 +264,8 @@ Rate limit: 10 req/min (production).
 
 ### `GET /api/subjects`
 
-List subjects, scoped to the caller's role: admins see all subjects; assignment managers see subjects containing an
-assignment they manage plus subjects they are a member of; regular users see only subjects they are enrolled in.
+List subjects, scoped to the caller's role: admins see all subjects; subject managers see the subjects they manage plus
+subjects they are a member of; regular users see only subjects they are enrolled in.
 
 | Access | Auth |
 | ------ | ---- |
@@ -282,8 +282,8 @@ assignment they manage plus subjects they are a member of; regular users see onl
 
 Get a subject and its assignments.
 
-| Access | Auth — admin, subject member, or an AM managing an assignment in the subject |
-| ------ | ---------------------------------------------------------------------------- |
+| Access | Auth — admin, subject member, or an SM who manages the subject |
+| ------ | -------------------------------------------------------------- |
 
 **Response `200`**
 
@@ -380,8 +380,8 @@ enrolments are deleted. User accounts are never deleted.
 List the members (enrolled users) of a subject. Suspended members are included, tagged with `membership_enabled: false`
 — staff always see them here even though the member no longer sees the subject themselves.
 
-| Access | Admin, or an AM managing an assignment in the subject |
-| ------ | ----------------------------------------------------- |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Response `200`**
 
@@ -395,8 +395,8 @@ List the members (enrolled users) of a subject. Suspended members are included, 
 
 Enrol existing users in a subject. Their account details do not change.
 
-| Access | Admin, or an AM managing an assignment in the subject (by `email` only) |
-| ------ | ----------------------------------------------------------------------- |
+| Access | Admin, or an SM who manages the subject (by `email` only) |
+| ------ | --------------------------------------------------------- |
 
 **Request body** — send one of these fields:
 
@@ -422,7 +422,7 @@ A suspended member stays suspended and is counted in `suspended`.
 | Code | Reason                                                                                      |
 | ---- | ------------------------------------------------------------------------------------------- |
 | 400  | One or more users do not exist / both or neither of `userIds` and `email` sent              |
-| 403  | AM does not manage an assignment in the subject, or sent `userIds`                          |
+| 403  | SM does not manage the subject, or sent `userIds`                                           |
 | 404  | Subject not found / no student account has this email (also the answer for a staff account) |
 
 ---
@@ -438,8 +438,8 @@ session (`POST /api/auth/login`, `GET /api/auth/me`, dashboard), subject/assignm
 placement is rejected with `User is not an active member of this subject`. Staff still see the user in
 `GET /api/subjects/:id/users` with `membership_enabled: false`.
 
-| Access | Admin, or an AM managing an assignment in the subject (regular users only) |
-| ------ | -------------------------------------------------------------------------- |
+| Access | Admin, or an SM who manages the subject (regular users only) |
+| ------ | ------------------------------------------------------------ |
 
 **Request body**
 
@@ -457,12 +457,12 @@ placement is rejected with `User is not an active member of this subject`. Staff
 
 **Errors**
 
-| Code | Reason                                                                                                       |
-| ---- | ------------------------------------------------------------------------------------------------------------ |
-| 400  | Invalid subject/user ID, or `enabled` missing / not a boolean                                                |
-| 401  | Not authenticated                                                                                            |
-| 403  | Not admin and not an AM managing an assignment in the subject / an AM tried to change an admin or another AM |
-| 404  | Subject not found / user is not a member of this subject                                                     |
+| Code | Reason                                                                                         |
+| ---- | ---------------------------------------------------------------------------------------------- |
+| 400  | Invalid subject/user ID, or `enabled` missing / not a boolean                                  |
+| 401  | Not authenticated                                                                              |
+| 403  | Not admin and not an SM who manages the subject / an SM tried to change an admin or another SM |
+| 404  | Subject not found / user is not a member of this subject                                       |
 
 ---
 
@@ -488,12 +488,56 @@ account itself is not deleted.
 
 ---
 
+### `GET /api/subjects/:id/managers`
+
+List the subject's managers.
+
+| Access | Admin |
+| ------ | ----- |
+
+**Response `200`**
+
+```json
+{ "managers": [{ "id": "uuid", "username": "sm1", ... }] }
+```
+
+---
+
+### `PUT /api/subjects/:id/managers`
+
+Replace the subject's manager list. Each user in the list must have the `subject_manager` role. Send an empty array to
+remove all managers.
+
+| Access | Admin |
+| ------ | ----- |
+
+**Request body**
+
+```json
+{ "userIds": ["uuid1", "uuid2"] }
+```
+
+**Response `200`**
+
+```json
+{ "message": "Subject managers updated successfully", "managers": [ ... ] }
+```
+
+**Errors**
+
+| Code | Reason                                                               |
+| ---- | -------------------------------------------------------------------- |
+| 400  | One or more users do not exist / not all have `subject_manager` role |
+| 404  | Subject not found                                                    |
+
+---
+
 ## Assignments
 
 ### `GET /api/assignments`
 
-List assignments, scoped to the caller's role: admins see all; assignment managers see assignments they manage plus
-assignments in subjects they belong to; regular users see assignments of subjects they are enrolled in.
+List assignments, scoped to the caller's role: admins see all; subject managers see the assignments of subjects they
+manage or belong to; regular users see assignments of subjects they are enrolled in.
 
 | Access | Auth |
 | ------ | ---- |
@@ -516,8 +560,8 @@ assignments in subjects they belong to; regular users see assignments of subject
 
 Get a single assignment.
 
-| Access | Auth — admin, subject member, or the assignment's manager |
-| ------ | --------------------------------------------------------- |
+| Access | Auth — admin, subject member, or an SM who manages the subject |
+| ------ | -------------------------------------------------------------- |
 
 **Response `200`**
 
@@ -596,8 +640,8 @@ never deleted.
 
 List the groups of an assignment. Replaces the removed `GET /api/groups` and `GET /api/groups/enabled` endpoints.
 
-| Access | Auth — admin, subject member, or the assignment's manager |
-| ------ | --------------------------------------------------------- |
+| Access | Auth — admin, subject member, or an SM who manages the subject |
+| ------ | -------------------------------------------------------------- |
 
 **Query parameters**
 
@@ -613,57 +657,13 @@ List the groups of an assignment. Replaces the removed `GET /api/groups` and `GE
 
 ---
 
-### `GET /api/assignments/:id/managers`
-
-List the assignment's managers.
-
-| Access | Admin |
-| ------ | ----- |
-
-**Response `200`**
-
-```json
-{ "managers": [{ "id": "uuid", "username": "am1", ... }] }
-```
-
----
-
-### `PUT /api/assignments/:id/managers`
-
-Replace the assignment's manager list. All listed users must have the `assignment_manager` role. Pass an empty array to
-remove all managers.
-
-| Access | Admin |
-| ------ | ----- |
-
-**Request body**
-
-```json
-{ "userIds": ["uuid1", "uuid2"] }
-```
-
-**Response `200`**
-
-```json
-{ "message": "Assignment managers updated successfully", "managers": [ ... ] }
-```
-
-**Errors**
-
-| Code | Reason                                                                  |
-| ---- | ----------------------------------------------------------------------- |
-| 400  | One or more users do not exist / not all have `assignment_manager` role |
-| 404  | Assignment not found                                                    |
-
----
-
 ### `GET /api/assignments/:id/export-mappings`
 
 Export the assignment's current user–group placements as `{ email, groupName }` pairs. Replaces the removed
 `GET /api/groups/export-mappings`.
 
-| Access | Admin, or the assignment's manager |
-| ------ | ---------------------------------- |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Response `200`**
 
@@ -679,8 +679,8 @@ Bulk-assign users to this assignment's groups from a parsed CSV payload. Replace
 `POST /api/groups/import-mappings`. Group names are matched case-insensitively within the assignment; existing
 placements for the same assignment are replaced.
 
-| Access | Admin, or the assignment's manager |
-| ------ | ---------------------------------- |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Request body**
 
@@ -694,8 +694,8 @@ placements for the same assignment are replaced.
 ```
 
 Up to 2000 rows. Rows with `action: "skip"` are recorded in the `skipped` summary but not processed. Rows are skipped
-(with a reason) when the user is not found, the user is an admin or assignment manager, the group is not found, the user
-is not a member of the assignment's subject, or the group is full.
+(with a reason) when the user is not found, the user is an admin or subject manager, the group is not found, the user is
+not a member of the assignment's subject, or the group is full.
 
 **Response `200`**
 
@@ -708,7 +708,7 @@ is not a member of the assignment's subject, or the group is full.
 | Code | Reason                                                |
 | ---- | ----------------------------------------------------- |
 | 400  | No mappings / too many rows                           |
-| 403  | Caller does not manage this assignment                |
+| 403  | Caller does not manage the assignment's subject       |
 | 404  | Assignment not found                                  |
 | 409  | Ambiguous group name (two groups differ only by case) |
 
@@ -718,20 +718,20 @@ is not a member of the assignment's subject, or the group is full.
 
 ### `GET /api/users`
 
-List users. Admin only — assignment managers manage members through `GET /api/subjects/:id/users` instead.
+List users. Admin only — subject managers manage members through `GET /api/subjects/:id/users` instead.
 
 | Access | Admin |
 | ------ | ----- |
 
 **Query parameters**
 
-| Param          | Values                                | Description                                                                    |
-| -------------- | ------------------------------------- | ------------------------------------------------------------------------------ |
-| `role`         | `admin`, `assignment_manager`, `user` | Filter by role                                                                 |
-| `status`       | `active`, `inactive`, `pending`       | Filter by status                                                               |
-| `subjectId`    | UUID                                  | Users enrolled in the subject                                                  |
-| `assignmentId` | UUID                                  | Users in the assignment's subject                                              |
-| `groupId`      | UUID or `none`                        | Filter by group; `none` requires `assignmentId` (ungrouped in that assignment) |
+| Param          | Values                             | Description                                                                    |
+| -------------- | ---------------------------------- | ------------------------------------------------------------------------------ |
+| `role`         | `admin`, `subject_manager`, `user` | Filter by role                                                                 |
+| `status`       | `active`, `inactive`, `pending`    | Filter by status                                                               |
+| `subjectId`    | UUID                               | Users enrolled in the subject                                                  |
+| `assignmentId` | UUID                               | Users in the assignment's subject                                              |
+| `groupId`      | UUID or `none`                     | Filter by group; `none` requires `assignmentId` (ungrouped in that assignment) |
 
 Filters combine with AND. If you send `assignmentId` and a `groupId` together, the group must belong to that assignment.
 
@@ -757,11 +757,11 @@ enrolments, each entry tagged with `membership_enabled`:
 
 ### `GET /api/users/:id`
 
-Get a single user by ID, enriched with `subjects` and `memberships`. For an assignment manager who views another user,
-both lists contain only entries in subjects they manage.
+Get a single user by ID, enriched with `subjects` and `memberships`. For a subject manager who views another user, both
+lists contain only entries in subjects they manage.
 
-| Access | Auth — own profile; admin any user; assignment manager only a user inside a subject they manage |
-| ------ | ----------------------------------------------------------------------------------------------- |
+| Access | Auth — own profile; admin any user; subject manager only a user inside a subject they manage |
+| ------ | -------------------------------------------------------------------------------------------- |
 
 **Response `200`**
 
@@ -776,8 +776,8 @@ both lists contain only entries in subjects they manage.
 Create a new user. The account is created in `pending` status and an account-setup email is sent (unless an Admin sets
 `sendSetupEmail: false`).
 
-| Access | AM+ (only Admin can create Admin or Assignment Manager accounts) |
-| ------ | ---------------------------------------------------------------- |
+| Access | SM+ (only Admin can create Admin or Subject Manager accounts) |
+| ------ | ------------------------------------------------------------- |
 
 **Request body**
 
@@ -792,26 +792,26 @@ Create a new user. The account is created in `pending` status and an account-set
   "subjectIds": ["uuid"],
   "assignmentId": "uuid",
   "groupId": "uuid",
-  "assignmentIds": [],
+  "managedSubjectIds": [],
   "sendSetupEmail": true
 }
 ```
 
-| Field            | Type    |    Required     | Notes                                                                                               |
-| ---------------- | ------- | :-------------: | --------------------------------------------------------------------------------------------------- |
-| `username`       | string  |       Yes       |                                                                                                     |
-| `email`          | string  |       Yes       |                                                                                                     |
-| `firstName`      | string  |       Yes       |                                                                                                     |
-| `lastName`       | string  |       Yes       |                                                                                                     |
-| `studentId`      | string  |       No        | Only applies to `user` role                                                                         |
-| `role`           | string  |       No        | `user` (default), `assignment_manager`, `admin`                                                     |
-| `subjectIds`     | UUID[]  | For `user` role | Subjects to enrol in — at least one is required for regular users                                   |
-| `assignmentId`   | UUID    |       No        | Optional immediate group placement; must belong to one of `subjectIds`; required when `groupId` set |
-| `groupId`        | UUID    |       No        | Optional immediate group placement; must belong to `assignmentId`                                   |
-| `assignmentIds`  | UUID[]  |       No        | For `assignment_manager` role: assignments the new AM will manage                                   |
-| `sendSetupEmail` | boolean |       No        | Default `true`; only Admin can set to `false` — AMs always send setup emails                        |
+| Field               | Type    |    Required     | Notes                                                                                               |
+| ------------------- | ------- | :-------------: | --------------------------------------------------------------------------------------------------- |
+| `username`          | string  |       Yes       |                                                                                                     |
+| `email`             | string  |       Yes       |                                                                                                     |
+| `firstName`         | string  |       Yes       |                                                                                                     |
+| `lastName`          | string  |       Yes       |                                                                                                     |
+| `studentId`         | string  |       No        | Only applies to `user` role                                                                         |
+| `role`              | string  |       No        | `user` (default), `subject_manager`, `admin`                                                        |
+| `subjectIds`        | UUID[]  | For `user` role | Subjects to enrol in — at least one is required for regular users                                   |
+| `assignmentId`      | UUID    |       No        | Optional immediate group placement; must belong to one of `subjectIds`; required when `groupId` set |
+| `groupId`           | UUID    |       No        | Optional immediate group placement; must belong to `assignmentId`                                   |
+| `managedSubjectIds` | UUID[]  |       No        | For `subject_manager` role: subjects the new SM will manage                                         |
+| `sendSetupEmail`    | boolean |       No        | Default `true`; only Admin can set to `false` — SMs always send setup emails                        |
 
-Assignment managers may only enrol new users into subjects containing an assignment they manage (`403` otherwise).
+Subject managers may only enrol new users into subjects they manage (`403` otherwise).
 
 **Response `201`**
 
@@ -833,12 +833,12 @@ The `warning` field also tells you when the setup email was not sent. If both pr
 
 **Errors**
 
-| Code | Reason                                                                    |
-| ---- | ------------------------------------------------------------------------- |
-| 400  | Validation error / missing `subjectIds` / assignment–subject mismatch     |
-| 403  | Role escalation attempt / AM does not manage an assignment in the subject |
-| 404  | Subject, assignment, or group not found                                   |
-| 409  | Duplicate username, email, or student ID                                  |
+| Code | Reason                                                                |
+| ---- | --------------------------------------------------------------------- |
+| 400  | Validation error / missing `subjectIds` / assignment–subject mismatch |
+| 403  | Role escalation attempt / SM does not manage the subject              |
+| 404  | Subject, assignment, or group not found                               |
+| 409  | Duplicate username, email, or student ID                              |
 
 If the new user is a student and the email belongs to a student account, the `409` response also says whose account it
 is. To enrol that student, use `POST /api/subjects/:id/users` with the email.
@@ -857,7 +857,7 @@ is. To enrol that student, use `POST /api/subjects/:id/users` with the email.
 Update a user's profile, role, or enabled status. Group placement is **not** part of this endpoint — use
 `PUT /api/users/:id/group`.
 
-| Access | Admin can edit any user; everyone else, AMs included, can edit only their own profile |
+| Access | Admin can edit any user; everyone else, SMs included, can edit only their own profile |
 | ------ | ------------------------------------------------------------------------------------- |
 
 **Request body** (all fields optional)
@@ -868,7 +868,7 @@ Update a user's profile, role, or enabled status. Group placement is **not** par
   "firstName": "Jane",
   "lastName": "Doe",
   "studentId": "S99999",
-  "role": "assignment_manager",
+  "role": "subject_manager",
   "enabled": false
 }
 ```
@@ -881,8 +881,8 @@ Update a user's profile, role, or enabled status. Group placement is **not** par
 - `enabled` can only be changed by Admin — anyone else sending `enabled` receives `403`
 - The built-in `admin` account cannot be disabled or have its role changed
 - The last enabled admin cannot be disabled or have its role changed (`400`)
-- Changing the role to `admin` or `assignment_manager` removes the user from all groups. Changing it back does not
-  restore them
+- Changing the role to `admin` or `subject_manager` removes the user from all groups. Changing it back does not restore
+  them
 
 **Response `200`**
 
@@ -895,11 +895,11 @@ Update a user's profile, role, or enabled status. Group placement is **not** par
 ### `PUT /api/users/:id/group`
 
 Set or remove a user's group placement **for one assignment**. The target user must have the `user` role and be a member
-of the assignment's parent subject — these rules apply to admins too. Admins and assignment managers cannot be placed in
+of the assignment's parent subject — these rules apply to admins too. Admins and subject managers cannot be placed in
 groups, but can be removed from one.
 
-| Access | Admin, or an AM who manages the assignment |
-| ------ | ------------------------------------------ |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Request body**
 
@@ -927,12 +927,12 @@ longer in that group, nothing changes and the response is `409`.
 
 **Errors**
 
-| Code | Reason                                                                                                            |
-| ---- | ----------------------------------------------------------------------------------------------------------------- |
-| 400  | Group does not belong to the selected assignment / `expectedGroupId` missing on removal                           |
-| 403  | Caller does not manage the assignment / user not a member of the subject / user is an admin or assignment manager |
-| 404  | User, assignment, or group not found                                                                              |
-| 409  | Group is full / the user is no longer in `expectedGroupId`                                                        |
+| Code | Reason                                                                                                      |
+| ---- | ----------------------------------------------------------------------------------------------------------- |
+| 400  | Group does not belong to the selected assignment / `expectedGroupId` missing on removal                     |
+| 403  | Caller does not manage the subject / user not a member of the subject / user is an admin or subject manager |
+| 404  | User, assignment, or group not found                                                                        |
+| 409  | Group is full / the user is no longer in `expectedGroupId`                                                  |
 
 ---
 
@@ -1003,12 +1003,12 @@ Up to 2000 IDs per request. Cannot include your own account.
 
 Bulk-import users from a parsed CSV payload into a target subject. Accounts are created in `pending` status. Every
 created, overwritten or existing user in the payload is enrolled in the target subject. Existing users are matched by
-username. Rows for admin and assignment manager accounts are returned in `errors`. If the caller is an AM and an
-existing user is outside the AM's managed subjects, the email in the row must match the account. If it does not, the row
-is returned in `errors`.
+username. Rows for admin and subject manager accounts are returned in `errors`. If the caller is an SM and an existing
+user is outside the SM's managed subjects, the email in the row must match the account. If it does not, the row is
+returned in `errors`.
 
-| Access | AM+ — AMs may only import into subjects containing an assignment they manage, and cannot use `overwrite` |
-| ------ | -------------------------------------------------------------------------------------------------------- |
+| Access | SM+ — SMs may only import into subjects they manage, and cannot use `overwrite` |
+| ------ | ------------------------------------------------------------------------------- |
 
 **Request body**
 
@@ -1058,11 +1058,11 @@ and `reason`. The list is empty when `sendSetupEmail` is `false`.
 
 **Errors**
 
-| Code | Reason                                                               |
-| ---- | -------------------------------------------------------------------- |
-| 400  | Missing/invalid `subjectId`, empty payload, or too many rows         |
-| 403  | AM does not manage an assignment in the subject, or sent `overwrite` |
-| 404  | Subject not found                                                    |
+| Code | Reason                                                       |
+| ---- | ------------------------------------------------------------ |
+| 400  | Missing/invalid `subjectId`, empty payload, or too many rows |
+| 403  | SM does not manage the subject, or sent `overwrite`          |
+| 404  | Subject not found                                            |
 
 ---
 
@@ -1070,8 +1070,8 @@ and `reason`. The list is empty when `sendSetupEmail` is `false`.
 
 Send (or resend) account-setup emails to pending users.
 
-| Access | AM+ — AM targets must be enrolled in a subject where the AM manages an assignment |
-| ------ | --------------------------------------------------------------------------------- |
+| Access | SM+ — SM targets must be enrolled in a subject the SM manages |
+| ------ | ------------------------------------------------------------- |
 
 **Request body**
 
@@ -1081,9 +1081,9 @@ Send (or resend) account-setup emails to pending users.
 
 Omit `userIds` to send to all pending users. Max 500 IDs per request.
 
-For assignment managers, every explicit target must be enrolled (in any enabled state) in a subject containing an
-assignment they manage — a single out-of-scope ID rejects the whole request with `403` before any email is sent. When
-`userIds` is omitted, an AM's "all pending users" is likewise filtered to those subjects.
+For subject managers, every explicit target must be enrolled (in any enabled state) in a subject they manage — a single
+out-of-scope ID rejects the whole request with `403` before any email is sent. When `userIds` is omitted, an SM's "all
+pending users" is likewise filtered to those subjects.
 
 **Response `200`**
 
@@ -1132,8 +1132,8 @@ Get a group and its members.
 
 Create a single group within an assignment. Group names are unique per assignment.
 
-| Access | Admin, or an AM who manages the assignment |
-| ------ | ------------------------------------------ |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Request body**
 
@@ -1156,11 +1156,11 @@ Create a single group within an assignment. Group names are unique per assignmen
 
 **Errors**
 
-| Code | Reason                                 |
-| ---- | -------------------------------------- |
-| 403  | Caller does not manage this assignment |
-| 404  | Assignment not found                   |
-| 409  | Group name already exists              |
+| Code | Reason                                          |
+| ---- | ----------------------------------------------- |
+| 403  | Caller does not manage the assignment's subject |
+| 404  | Assignment not found                            |
+| 409  | Group name already exists                       |
 
 ---
 
@@ -1168,8 +1168,8 @@ Create a single group within an assignment. Group names are unique per assignmen
 
 Create multiple groups in one assignment.
 
-| Access | Admin, or an AM who manages the assignment |
-| ------ | ------------------------------------------ |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Request body**
 
@@ -1198,8 +1198,8 @@ within the assignment.
 
 Update a group's name, enabled status, or member cap.
 
-| Access | Admin, or an AM who manages the group's assignment |
-| ------ | -------------------------------------------------- |
+| Access | Admin, or an SM who manages the group's subject |
+| ------ | ----------------------------------------------- |
 
 **Request body** (all fields optional)
 
@@ -1221,8 +1221,8 @@ Cannot lower `maxMembers` below the current member count.
 
 Delete a single group. Its memberships are removed; user accounts are unaffected.
 
-| Access | Admin, or an AM who manages the group's assignment |
-| ------ | -------------------------------------------------- |
+| Access | Admin, or an SM who manages the group's subject |
+| ------ | ----------------------------------------------- |
 
 **Response `200`**
 
@@ -1234,9 +1234,9 @@ Delete a single group. Its memberships are removed; user accounts are unaffected
 
 ### `DELETE /api/groups/bulk`
 
-Delete multiple groups. Assignment managers may only include groups of assignments they manage.
+Delete multiple groups. Subject managers may only include groups of subjects they manage.
 
-| Access | AM+ (scoped) |
+| Access | SM+ (scoped) |
 | ------ | ------------ |
 
 **Request body**
@@ -1265,7 +1265,7 @@ Join a group as the currently authenticated user (for the group's assignment).
 **Conditions**
 
 - The caller's account must be enabled (re-checked against the database, not the JWT)
-- The caller must have the `user` role; admins and assignment managers cannot join groups
+- The caller must have the `user` role; admins and subject managers cannot join groups
 - The group must be enabled and not full
 - The caller must be a member of the group's parent subject
 - The caller must not already be in a group for the same assignment
@@ -1279,12 +1279,12 @@ Join a group as the currently authenticated user (for the group's assignment).
 
 **Errors**
 
-| Code | Reason                                                                                                       |
-| ---- | ------------------------------------------------------------------------------------------------------------ |
-| 400  | Group is disabled                                                                                            |
-| 403  | Join lock active / account disabled / not a member of the subject / caller is an admin or assignment manager |
-| 404  | Group or user not found                                                                                      |
-| 409  | Already in a group for this assignment / group is full                                                       |
+| Code | Reason                                                                                                    |
+| ---- | --------------------------------------------------------------------------------------------------------- |
+| 400  | Group is disabled                                                                                         |
+| 403  | Join lock active / account disabled / not a member of the subject / caller is an admin or subject manager |
+| 404  | Group or user not found                                                                                   |
+| 409  | Already in a group for this assignment / group is full                                                    |
 
 ---
 
@@ -1299,7 +1299,7 @@ Leave a group as the currently authenticated user.
 
 - The caller's account must be enabled
 - The caller must be a member of the specified group
-- Group join must not be locked (the lock does not apply to Admins or to a manager of that assignment)
+- Group join must not be locked (the lock does not apply to Admins or to a manager of the subject)
 
 **Response `200`**
 
@@ -1312,7 +1312,8 @@ Leave a group as the currently authenticated user.
 ## Assignment join lock
 
 Self-service group joining is controlled per assignment. The former global `/api/config` endpoints and the
-`group_join_locked` setting were removed in favour of this, so a manager can only freeze the assignments they manage.
+`group_join_locked` setting were removed in favour of this, so a manager can only freeze assignments of the subjects
+they manage.
 
 The current state is returned as `join_locked` on every assignment object from `GET /api/assignments` and
 `GET /api/assignments/:id`.
@@ -1322,8 +1323,8 @@ The current state is returned as `join_locked` on every assignment object from `
 Freeze or unfreeze self-service joining and leaving for one assignment. Staff can still place members while it is
 locked.
 
-| Access | Admin, or the assignment's manager |
-| ------ | ---------------------------------- |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Request body**
 
@@ -1340,21 +1341,21 @@ locked.
 }
 ```
 
-| Code | Meaning                                    |
-| ---- | ------------------------------------------ |
-| 400  | `joinLocked` is not a boolean, or bad UUID |
-| 403  | Caller does not manage this assignment     |
-| 404  | Assignment not found                       |
+| Code | Meaning                                         |
+| ---- | ----------------------------------------------- |
+| 400  | `joinLocked` is not a boolean, or bad UUID      |
+| 403  | Caller does not manage the assignment's subject |
+| 404  | Assignment not found                            |
 
 ---
 
 ### `GET /api/assignments/:id/import-preview`
 
 Assignment-scoped data for the group-mapping import preview: the parent subject's members and the assignment's groups.
-Exists so an assignment manager never needs the admin-only `GET /api/users`.
+Exists so a subject manager never needs the admin-only `GET /api/users`.
 
-| Access | Admin, or the assignment's manager |
-| ------ | ---------------------------------- |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Response `200`**
 

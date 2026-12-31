@@ -8,10 +8,9 @@ import Modal from './Modal.jsx';
  * Modal for assigning a user to a group within a subject/assignment, or
  * removing them from their current group for the selected assignment.
  * A user may only be placed in groups of subjects they belong to, so the
- * cascade offers only the target user's subjects. `allowedAssignmentIds` limits
- * the assignments offered; null offers all of them.
+ * cascade offers only the target user's subjects.
  */
-function AssignGroupModal({ user, subjects, onClose, onAssigned, allowedAssignmentIds = null }) {
+function AssignGroupModal({ user, subjects, onClose, onAssigned }) {
   const [selection, setSelection] = useState({ subjectId: '', assignmentId: '', groupId: '' });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -56,7 +55,6 @@ function AssignGroupModal({ user, subjects, onClose, onAssigned, allowedAssignme
         value={selection}
         onChange={setSelection}
         disabled={saving}
-        allowedAssignmentIds={allowedAssignmentIds}
       />
       {currentMembership && (
         <button

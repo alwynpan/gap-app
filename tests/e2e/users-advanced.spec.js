@@ -75,7 +75,7 @@ test.describe('Users — Role Change via Edit Modal', () => {
     await cleanDatabase();
   });
 
-  test('admin can change user role to assignment manager', async ({ page }) => {
+  test('admin can change user role to subject manager', async ({ page }) => {
     await createUser({ username: 'roleuser', email: 'roleuser@test.com', role: 'user' });
     await loginAsAdmin(page);
     await page.goto('/users');
@@ -84,15 +84,15 @@ test.describe('Users — Role Change via Edit Modal', () => {
     await row.locator('button[aria-label="Edit User Profile"]').click();
     await expect(page.getByRole('heading', { name: 'Edit User' })).toBeVisible();
 
-    // Change role dropdown to assignment_manager (scoped to the edit modal form)
+    // Change role dropdown to subject_manager (scoped to the edit modal form)
     const roleSelect = page.locator('form').getByRole('combobox');
-    await roleSelect.selectOption('assignment_manager');
+    await roleSelect.selectOption('subject_manager');
 
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByText('User updated successfully')).toBeVisible({ timeout: 5000 });
 
-    // The role badge in the table should display "Assignment Manager"
-    await expect(row.getByText('Assignment Manager')).toBeVisible({ timeout: 10000 });
+    // The role badge in the table should display "Subject Manager"
+    await expect(row.getByText('Subject Manager')).toBeVisible({ timeout: 10000 });
   });
 });
 

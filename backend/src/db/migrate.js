@@ -11,6 +11,7 @@ const { createSQL } = require('./schema');
 
 const dropSQL = `
 DROP TABLE IF EXISTS user_groups CASCADE;
+DROP TABLE IF EXISTS subject_managers CASCADE;
 DROP TABLE IF EXISTS assignment_managers CASCADE;
 DROP TABLE IF EXISTS user_subjects CASCADE;
 DROP TABLE IF EXISTS password_reset_tokens CASCADE;

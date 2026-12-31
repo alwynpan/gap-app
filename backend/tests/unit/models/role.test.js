@@ -16,7 +16,7 @@ describe('Role Model', () => {
     it('returns all roles ordered by id', async () => {
       const mockRoles = [
         { id: 'r0000000-0000-0000-0000-000000000001', name: 'admin', created_at: new Date() },
-        { id: 'r0000000-0000-0000-0000-000000000002', name: 'assignment_manager', created_at: new Date() },
+        { id: 'r0000000-0000-0000-0000-000000000002', name: 'subject_manager', created_at: new Date() },
         { id: 'r0000000-0000-0000-0000-000000000003', name: 'user', created_at: new Date() },
       ];
       pool.query.mockResolvedValue({ rows: mockRoles });
@@ -86,15 +86,15 @@ describe('Role Model', () => {
       expect(result).toEqual(mockRole);
     });
 
-    it('finds assignment_manager role', async () => {
+    it('finds subject_manager role', async () => {
       const mockRole = {
         id: 'r0000000-0000-0000-0000-000000000002',
-        name: 'assignment_manager',
+        name: 'subject_manager',
         created_at: new Date(),
       };
       pool.query.mockResolvedValue({ rows: [mockRole] });
 
-      const result = await Role.findByName('assignment_manager');
+      const result = await Role.findByName('subject_manager');
 
       expect(result).toEqual(mockRole);
     });

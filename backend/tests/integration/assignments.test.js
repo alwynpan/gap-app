@@ -34,7 +34,7 @@ beforeEach(async () => {
   await cleanDatabase();
   adminToken = await loginAs(app, 'admin', 'AdminPass123!');
 
-  am1 = await createUser({ username: 'am1', email: 'am1@test.com', role: 'assignment_manager' });
+  am1 = await createUser({ username: 'am1', email: 'am1@test.com', role: 'subject_manager' });
   amToken = await loginAs(app, 'am1', 'TestPass123!');
 
   user1 = await createUser({ username: 'user1', email: 'user1@test.com', role: 'user' });
@@ -89,12 +89,14 @@ describe('GET /api/assignments', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it('AM sees managed assignments plus assignments of own subjects', async () => {
-    const managed = await createAssignment({ subjectId: subject.id, name: 'ManagedA' });
-    await createAssignment({ subjectId: subject.id, name: 'UnmanagedA' });
+  it('SM sees every assignment of managed subjects plus those of own subjects', async () => {
+    await createAssignment({ subjectId: subject.id, name: 'ManagedA' });
+    await createAssignment({ subjectId: subject.id, name: 'AlsoManagedA' });
+    const unmanagedSubject = await createSubject({ name: 'UnmanagedSubject' });
+    await createAssignment({ subjectId: unmanagedSubject.id, name: 'UnmanagedA' });
     const memberSubject = await createSubject({ name: 'AMMemberSubject' });
     await createAssignment({ subjectId: memberSubject.id, name: 'MemberSubjectA' });
-    await assignManager(am1.id, managed.id);
+    await assignManager(am1.id, subject.id);
     await addUserToSubject(am1.id, memberSubject.id);
 
     const res = await app.inject({
@@ -104,9 +106,7 @@ describe('GET /api/assignments', () => {
     });
     expect(res.statusCode).toBe(200);
     const names = JSON.parse(res.body).assignments.map((a) => a.name);
-    expect(names).toContain('ManagedA');
-    expect(names).toContain('MemberSubjectA');
-    expect(names).not.toContain('UnmanagedA');
+    expect(names.sort()).toEqual(['AlsoManagedA', 'ManagedA', 'MemberSubjectA']);
   });
 
   it('regular user sees only assignments of subjects they belong to', async () => {
@@ -154,9 +154,9 @@ describe('GET /api/assignments/:id', () => {
     expect(res.statusCode).toBe(200);
   });
 
-  it('managing AM can view the assignment', async () => {
+  it('managing SM can view the assignment', async () => {
     const a = await createAssignment({ subjectId: subject.id, name: 'AMViewA' });
-    await assignManager(am1.id, a.id);
+    await assignManager(am1.id, subject.id);
     const res = await app.inject({
       method: 'GET',
       url: `/api/assignments/${a.id}`,
@@ -251,7 +251,7 @@ describe('POST /api/assignments', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it('returns 403 for AM and regular user', async () => {
+  it('returns 403 for SM and regular user', async () => {
     for (const token of [amToken, userToken]) {
       const res = await app.inject({
         method: 'POST',
@@ -309,9 +309,9 @@ describe('PUT /api/assignments/:id', () => {
     expect(bad.statusCode).toBe(400);
   });
 
-  it('returns 403 for AM', async () => {
+  it('returns 403 for SM', async () => {
     const a = await createAssignment({ subjectId: subject.id, name: 'AMPutA' });
-    await assignManager(am1.id, a.id);
+    await assignManager(am1.id, subject.id);
     const res = await app.inject({
       method: 'PUT',
       url: `/api/assignments/${a.id}`,
@@ -360,7 +360,7 @@ describe('DELETE /api/assignments/:id', () => {
     expect(missing.statusCode).toBe(404);
 
     const a = await createAssignment({ subjectId: subject.id, name: 'ProtectedA' });
-    await assignManager(am1.id, a.id);
+    await assignManager(am1.id, subject.id);
     const amRes = await app.inject({
       method: 'DELETE',
       url: `/api/assignments/${a.id}`,
@@ -439,106 +439,6 @@ describe('GET /api/assignments/:id/groups', () => {
 });
 
 // ---------------------------------------------------------------------------
-// GET/PUT /api/assignments/:id/managers
-// ---------------------------------------------------------------------------
-describe('GET/PUT /api/assignments/:id/managers', () => {
-  it('admin sets and reads managers; replace semantics; empty clears', async () => {
-    const a = await createAssignment({ subjectId: subject.id, name: 'ManagersA' });
-    const am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'assignment_manager' });
-
-    // Set [am1]
-    const set1 = await app.inject({
-      method: 'PUT',
-      url: `/api/assignments/${a.id}/managers`,
-      headers: { authorization: `Bearer ${adminToken}` },
-      payload: { userIds: [am1.id] },
-    });
-    expect(set1.statusCode).toBe(200);
-    expect(JSON.parse(set1.body).managers.map((m) => m.username)).toEqual(['am1']);
-
-    // Replace with [am2] — am1 must be gone
-    const set2 = await app.inject({
-      method: 'PUT',
-      url: `/api/assignments/${a.id}/managers`,
-      headers: { authorization: `Bearer ${adminToken}` },
-      payload: { userIds: [am2.id] },
-    });
-    expect(set2.statusCode).toBe(200);
-    expect(JSON.parse(set2.body).managers.map((m) => m.username)).toEqual(['am2']);
-
-    const get = await app.inject({
-      method: 'GET',
-      url: `/api/assignments/${a.id}/managers`,
-      headers: { authorization: `Bearer ${adminToken}` },
-    });
-    expect(get.statusCode).toBe(200);
-    expect(JSON.parse(get.body).managers.map((m) => m.username)).toEqual(['am2']);
-
-    // Empty clears
-    const clear = await app.inject({
-      method: 'PUT',
-      url: `/api/assignments/${a.id}/managers`,
-      headers: { authorization: `Bearer ${adminToken}` },
-      payload: { userIds: [] },
-    });
-    expect(clear.statusCode).toBe(200);
-    expect(JSON.parse(clear.body).managers).toEqual([]);
-  });
-
-  it('PUT rejects userIds whose role is not assignment_manager', async () => {
-    const a = await createAssignment({ subjectId: subject.id, name: 'BadManagerA' });
-    const res = await app.inject({
-      method: 'PUT',
-      url: `/api/assignments/${a.id}/managers`,
-      headers: { authorization: `Bearer ${adminToken}` },
-      payload: { userIds: [user1.id] },
-    });
-    expect(res.statusCode).toBe(400);
-    expect(JSON.parse(res.body).error).toMatch(/assignment_manager role/i);
-  });
-
-  it('PUT rejects unknown userIds', async () => {
-    const a = await createAssignment({ subjectId: subject.id, name: 'GhostManagerA' });
-    const res = await app.inject({
-      method: 'PUT',
-      url: `/api/assignments/${a.id}/managers`,
-      headers: { authorization: `Bearer ${adminToken}` },
-      payload: { userIds: ['00000000-0000-0000-0000-000000000000'] },
-    });
-    expect(res.statusCode).toBe(400);
-    expect(JSON.parse(res.body).error).toMatch(/do not exist/i);
-  });
-
-  it('GET and PUT are admin-only (403 for AM)', async () => {
-    const a = await createAssignment({ subjectId: subject.id, name: 'AdminOnlyManagersA' });
-    await assignManager(am1.id, a.id);
-    const get = await app.inject({
-      method: 'GET',
-      url: `/api/assignments/${a.id}/managers`,
-      headers: { authorization: `Bearer ${amToken}` },
-    });
-    expect(get.statusCode).toBe(403);
-    const put = await app.inject({
-      method: 'PUT',
-      url: `/api/assignments/${a.id}/managers`,
-      headers: { authorization: `Bearer ${amToken}` },
-      payload: { userIds: [] },
-    });
-    expect(put.statusCode).toBe(403);
-  });
-
-  it('returns 404 for unknown assignment', async () => {
-    const res = await app.inject({
-      method: 'PUT',
-      url: '/api/assignments/00000000-0000-0000-0000-000000000000/managers',
-      headers: { authorization: `Bearer ${adminToken}` },
-      payload: { userIds: [] },
-    });
-    expect(res.statusCode).toBe(404);
-  });
-});
-
-// ---------------------------------------------------------------------------
 // GET /api/assignments/:id/export-mappings
 // ---------------------------------------------------------------------------
 describe('GET /api/assignments/:id/export-mappings', () => {
@@ -563,9 +463,9 @@ describe('GET /api/assignments/:id/export-mappings', () => {
     expect(body.mappings).toEqual([{ email: 'user1@test.com', groupName: 'TeamOne' }]);
   });
 
-  it('managing AM can export; non-managing AM gets 403; user gets 403', async () => {
+  it('managing SM can export; non-managing SM gets 403; user gets 403', async () => {
     const a = await createAssignment({ subjectId: subject.id, name: 'ExportScopeA' });
-    await assignManager(am1.id, a.id);
+    await assignManager(am1.id, subject.id);
     const ok = await app.inject({
       method: 'GET',
       url: `/api/assignments/${a.id}/export-mappings`,
@@ -574,7 +474,7 @@ describe('GET /api/assignments/:id/export-mappings', () => {
     expect(ok.statusCode).toBe(200);
     expect(JSON.parse(ok.body).mappings).toEqual([]);
 
-    const am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'assignment_manager' });
+    const am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'subject_manager' });
     const am2Token = await loginAs(app, am2.username, 'TestPass123!');
     const forbidden = await app.inject({
       method: 'GET',
@@ -658,13 +558,13 @@ describe('GET /api/assignments/:id/import-preview', () => {
     expect(groups).toEqual([{ id: group.id, name: 'TeamA', max_members: 3, member_count: 1 }]);
   });
 
-  it('managing AM can preview; non-managing AM and subject member get 403', async () => {
-    await assignManager(am1.id, assignment.id);
+  it('managing SM can preview; non-managing SM and subject member get 403', async () => {
+    await assignManager(am1.id, subject.id);
     await addUserToSubject(user1.id, subject.id);
-    // Managing a sibling assignment in the same subject must not be enough.
-    const sibling = await createAssignment({ subjectId: subject.id, name: 'PreviewSibling' });
-    const am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'assignment_manager' });
-    await assignManager(am2.id, sibling.id);
+    // Managing another subject must not be enough.
+    const otherSubject = await createSubject({ name: 'PreviewOtherSubject' });
+    const am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'subject_manager' });
+    await assignManager(am2.id, otherSubject.id);
     const am2Token = await loginAs(app, 'am2', 'TestPass123!');
 
     expect((await getPreview(assignment.id, amToken)).statusCode).toBe(200);
@@ -838,8 +738,8 @@ describe('POST /api/assignments/:id/import-mappings', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it('managing AM can import; non-managing AM gets 403', async () => {
-    await assignManager(am1.id, assignment.id);
+  it('managing SM can import; non-managing SM gets 403', async () => {
+    await assignManager(am1.id, subject.id);
     await addUserToSubject(user1.id, subject.id);
     const ok = await app.inject({
       method: 'POST',
@@ -850,7 +750,7 @@ describe('POST /api/assignments/:id/import-mappings', () => {
     expect(ok.statusCode).toBe(200);
     expect(JSON.parse(ok.body).imported).toBe(1);
 
-    const am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'assignment_manager' });
+    const am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'subject_manager' });
     const am2Token = await loginAs(app, am2.username, 'TestPass123!');
     const forbidden = await app.inject({
       method: 'POST',
@@ -881,10 +781,10 @@ describe('PUT /api/assignments/:id/join-lock', () => {
 
   beforeEach(async () => {
     assignment = await createAssignment({ subjectId: subject.id, name: 'LockA' });
-    await assignManager(am1.id, assignment.id);
+    await assignManager(am1.id, subject.id);
     amToken = await loginAs(app, 'am1', 'TestPass123!');
 
-    await createUser({ username: 'am2', email: 'am2@test.com', role: 'assignment_manager' });
+    await createUser({ username: 'am2', email: 'am2@test.com', role: 'subject_manager' });
     am2Token = await loginAs(app, 'am2', 'TestPass123!');
   });
 
@@ -905,12 +805,12 @@ describe('PUT /api/assignments/:id/join-lock', () => {
     expect(JSON.parse(unlock.body).assignment.join_locked).toBe(false);
   });
 
-  it('the managing AM can lock their own assignment', async () => {
+  it('the managing SM can lock their own assignment', async () => {
     expect((await setLock(amToken, true)).statusCode).toBe(200);
   });
 
   // The whole point of moving the lock off the global config row.
-  it('an AM who manages nothing cannot lock an assignment', async () => {
+  it('an SM who manages nothing cannot lock an assignment', async () => {
     const res = await setLock(am2Token, true);
     expect(res.statusCode).toBe(403);
     const { rows } = await getPool().query('SELECT join_locked FROM assignments WHERE id = $1', [assignment.id]);

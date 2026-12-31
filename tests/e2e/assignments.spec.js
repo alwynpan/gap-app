@@ -50,22 +50,22 @@ test.describe('Assignments', () => {
       await expect(page.getByText('Assignment One')).toBeVisible();
     });
 
-    test('gives an existing manager account an assignment to run', async ({ page }) => {
-      await createUser({ username: 'am-later', email: 'am-later@test.com', role: 'assignment_manager' });
+    test('gives an existing manager account a subject to run', async ({ page }) => {
+      await createUser({ username: 'am-later', email: 'am-later@test.com', role: 'subject_manager' });
       const { subject, assignment } = await createHierarchy({
         subjectName: 'Managed Subject',
         assignmentName: 'Managed A1',
       });
       await page.goto(`/subjects/${subject.id}`);
 
-      await page.getByRole('button', { name: 'Assignment Managers', exact: true }).click();
-      const dialog = page.getByRole('dialog', { name: 'Managers — Managed A1' });
+      await page.getByRole('button', { name: 'Managers', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Managers — Managed Subject' });
       await dialog.getByRole('checkbox', { name: /am-later/ }).check();
       await dialog.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Assignment managers updated successfully')).toBeVisible({ timeout: 5000 });
+      await expect(page.getByText('Subject managers updated successfully')).toBeVisible({ timeout: 5000 });
 
       // The dialog shows the stored list when it is opened again
-      await page.getByRole('button', { name: 'Assignment Managers', exact: true }).click();
+      await page.getByRole('button', { name: 'Managers', exact: true }).click();
       await expect(dialog.getByRole('checkbox', { name: /am-later/ })).toBeChecked();
       await dialog.getByRole('button', { name: 'Cancel' }).click();
 
@@ -136,25 +136,25 @@ test.describe('Assignments', () => {
     });
   });
 
-  test.describe('Assignment manager', () => {
+  test.describe('Subject manager', () => {
     test('cannot create or delete assignments in a managed subject', async ({ page }) => {
-      const am = await createUser({ username: 'am-assign', email: 'am-assign@test.com', role: 'assignment_manager' });
-      const { subject, assignment } = await createHierarchy({
-        subjectName: 'AM Subject',
-        assignmentName: 'AM Assignment',
+      const am = await createUser({ username: 'am-assign', email: 'am-assign@test.com', role: 'subject_manager' });
+      const { subject } = await createHierarchy({
+        subjectName: 'SM Subject',
+        assignmentName: 'SM Assignment',
       });
       await createAssignment({ subjectId: subject.id, name: 'Other Assignment' });
-      await assignManager(am.id, assignment.id);
+      await assignManager(am.id, subject.id);
 
       await loginAs(page, 'am-assign');
       await page.goto(`/subjects/${subject.id}`);
 
-      // The AM can view the subject's assignments…
-      await expect(page.getByText('AM Assignment')).toBeVisible();
+      // The SM can view the subject's assignments…
+      await expect(page.getByText('SM Assignment')).toBeVisible();
       // …but has no create or delete controls (admin only)
       await expect(page.getByRole('button', { name: '+ Create Assignment' })).not.toBeVisible();
       await expect(page.locator('button[aria-label="Delete Assignment"]')).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Assignment Managers', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Managers', exact: true })).toHaveCount(0);
     });
   });
 });

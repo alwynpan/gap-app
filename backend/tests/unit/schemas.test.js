@@ -35,7 +35,7 @@ const {
   updateAssignmentSchema,
   addSubjectUsersSchema,
   setMemberEnabledSchema,
-  setAssignmentManagersSchema,
+  setSubjectManagersSchema,
   updateUserGroupSchema,
   bulkCreateGroupsSchema,
 } = require('../../src/utils/schemas');
@@ -453,17 +453,17 @@ describe('createUserSchema', () => {
     expect(err(createUserSchema, { ...validBody, assignmentId: 'bad' })).toEqual(expect.any(String));
   });
 
-  it('accepts assignmentIds (AM scope) as an array of UUIDs', () => {
+  it('accepts managedSubjectIds as an array of UUIDs', () => {
     const data = ok(createUserSchema, {
       ...validBody,
-      role: 'assignment_manager',
-      assignmentIds: ['20000000-0000-4000-8000-000000000001'],
+      role: 'subject_manager',
+      managedSubjectIds: ['20000000-0000-4000-8000-000000000001'],
     });
-    expect(data.assignmentIds).toEqual(['20000000-0000-4000-8000-000000000001']);
+    expect(data.managedSubjectIds).toEqual(['20000000-0000-4000-8000-000000000001']);
   });
 
-  it('rejects assignmentIds containing a non-UUID', () => {
-    expect(err(createUserSchema, { ...validBody, assignmentIds: ['bad'] })).toEqual(expect.any(String));
+  it('rejects managedSubjectIds containing a non-UUID', () => {
+    expect(err(createUserSchema, { ...validBody, managedSubjectIds: ['bad'] })).toEqual(expect.any(String));
   });
 });
 
@@ -891,24 +891,24 @@ describe('setMemberEnabledSchema', () => {
   });
 });
 
-describe('setAssignmentManagersSchema', () => {
+describe('setSubjectManagersSchema', () => {
   it('accepts a list of user UUIDs', () => {
-    const data = ok(setAssignmentManagersSchema, { userIds: [USER_ID] });
+    const data = ok(setSubjectManagersSchema, { userIds: [USER_ID] });
     expect(data.userIds).toEqual([USER_ID]);
   });
 
   it('accepts an empty list (clears all managers)', () => {
-    const data = ok(setAssignmentManagersSchema, { userIds: [] });
+    const data = ok(setSubjectManagersSchema, { userIds: [] });
     expect(data.userIds).toEqual([]);
   });
 
   it('rejects more than 2000 ids', () => {
     const userIds = Array.from({ length: 2001 }, () => USER_ID);
-    expect(err(setAssignmentManagersSchema, { userIds })).toEqual(expect.any(String));
+    expect(err(setSubjectManagersSchema, { userIds })).toEqual(expect.any(String));
   });
 
   it('rejects non-UUID entries', () => {
-    expect(err(setAssignmentManagersSchema, { userIds: ['nope'] })).toEqual(expect.any(String));
+    expect(err(setSubjectManagersSchema, { userIds: ['nope'] })).toEqual(expect.any(String));
   });
 });
 

@@ -96,24 +96,24 @@ test.describe('Subjects', () => {
       await expect(page).toHaveURL(/\/dashboard/);
     });
 
-    test('assignment manager sees only subjects containing assignments they manage', async ({ page }) => {
-      const am = await createUser({ username: 'scopedam', email: 'scopedam@test.com', role: 'assignment_manager' });
+    test('subject manager sees only the subjects they manage', async ({ page }) => {
+      const am = await createUser({ username: 'scopedam', email: 'scopedam@test.com', role: 'subject_manager' });
       const managed = await createHierarchy({ subjectName: 'Managed Subject', assignmentName: 'MA1' });
       await createHierarchy({ subjectName: 'Unmanaged Subject', assignmentName: 'UA1' });
-      await assignManager(am.id, managed.assignment.id);
+      await assignManager(am.id, managed.subject.id);
 
       await loginAs(page, 'scopedam');
       await page.goto('/subjects');
 
       await expect(page.getByText('Managed Subject')).toBeVisible();
       await expect(page.getByText('Unmanaged Subject')).not.toBeVisible();
-      // AMs cannot create or delete subjects
+      // SMs cannot create or delete subjects
       await expect(page.getByRole('button', { name: '+ Create Subject' })).not.toBeVisible();
       await expect(page.locator('button[aria-label="Delete Subject"]')).toHaveCount(0);
     });
 
-    test('assignment manager with no managed assignments sees the empty state', async ({ page }) => {
-      await createUser({ username: 'idleam', email: 'idleam@test.com', role: 'assignment_manager' });
+    test('subject manager with no subjects sees the empty state', async ({ page }) => {
+      await createUser({ username: 'idleam', email: 'idleam@test.com', role: 'subject_manager' });
       await createHierarchy({ subjectName: 'Invisible Subject', assignmentName: 'IA1' });
 
       await loginAs(page, 'idleam');

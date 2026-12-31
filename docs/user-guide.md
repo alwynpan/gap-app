@@ -18,7 +18,7 @@ including admins.
 5. [Dashboard](#dashboard)
 6. [User features (all roles)](#user-features-all-roles)
 7. [Admin workflow](#admin-workflow)
-8. [Admin and Assignment Manager features](#admin-and-assignment-manager-features)
+8. [Admin and Subject Manager features](#admin-and-subject-manager-features)
    - [Managing subjects and assignments](#managing-subjects-and-assignments)
    - [Managing groups](#managing-groups)
    - [Managing users](#managing-users)
@@ -31,17 +31,16 @@ including admins.
 
 ## Roles overview
 
-| Role                   | What they can do                                                                                                                                                                                                      |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Admin**              | Everything — full control over subjects, assignments, groups, users, enrolments, membership suspension, and system config                                                                                             |
-| **Assignment Manager** | Scoped to the assignments they manage: create/edit/delete groups and assign subject members to groups in those assignments; manage members (create, add by email, suspend/enable, setup emails) inside those subjects |
-| **User** (student)     | View their own profile and enrolled subjects; self-join or leave one group per assignment (when joining is unlocked)                                                                                                  |
+| Role                | What they can do                                                                                                                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Admin**           | Everything — full control over subjects, assignments, groups, users, enrolments, membership suspension, and system config                                                                                                 |
+| **Subject Manager** | Scoped to the subjects they manage: create/edit/delete groups and assign members to groups in every assignment of those subjects; lock group joining; manage members (create, add by email, suspend/enable, setup emails) |
+| **User** (student)  | View their own profile and enrolled subjects; self-join or leave one group per assignment (when joining is unlocked)                                                                                                      |
 
-> **Assignment Manager scoping:** each AM is linked to specific assignments by an Admin. An AM can only manage groups
-> and group placements **within assignments they manage**, and manages users **per subject**: from the page of a subject
-> where they manage an assignment, the **Members** section lets them create users, suspend or re-enable memberships,
-> assign groups, and send setup emails. The global **Users** page is Admin-only, and subjects and assignments themselves
-> are Admin-only.
+> **Subject Manager scoping:** an Admin links each SM to one or more subjects. An SM manages the groups of **every
+> assignment** in those subjects, including assignments that are added later. The **Members** section on the subject
+> page lets them create users, suspend or re-enable memberships, assign groups, and send setup emails. The global
+> **Users** page is Admin-only, and subjects and assignments themselves are Admin-only.
 
 ---
 
@@ -73,17 +72,17 @@ On success you are redirected to the **Dashboard**.
 5. Click the link, enter and confirm your password, then log in.
 
 > Registration creates a `user` role account only, and self-registered accounts are not enrolled in any subject — an
-> Admin must enrol you before you can join groups. Admin and Assignment Manager accounts must be created by an Admin.
+> Admin must enrol you before you can join groups. Admin and Subject Manager accounts must be created by an Admin.
 
-### Account created by an admin or assignment manager
+### Account created by an admin or subject manager
 
-When an admin or AM creates your account you will receive an **account setup email** automatically (unless they opted
+When an admin or SM creates your account you will receive an **account setup email** automatically (unless they opted
 out). Click the link in the email to set your password.
 
 If you did not receive the email:
 
 - Check your spam folder
-- Ask an admin or AM to resend it (admins: Users page → select user → Send Setup Email; AMs: the subject's Members
+- Ask an admin or SM to resend it (admins: Users page → select user → Send Setup Email; SMs: the subject's Members
   section → envelope icon)
 - If SMTP is not configured (development only), the link appears in the backend logs **only** when
   `LOG_EMAIL_BODIES=true` is set and `NODE_ENV` is not `production`; otherwise just a masked recipient is logged. In
@@ -115,8 +114,8 @@ After logging in you land on the **Dashboard**. What you see depends on your rol
   assignments; for every assignment you either see your current group (with a **Leave Group** button) or the list of
   joinable groups (with **Join** buttons and an **I'm Feeling Lucky** random-join button)
 - **Admins** — an **Administration** panel with links to **Users**, **Subjects & Assignments**, and **Settings**
-- **Assignment Managers** — the same **Administration** panel without the **Users** link — AMs manage members inside
-  each subject's page instead
+- **Subject Managers** — the same **Administration** panel without the **Users** link — SMs manage members inside each
+  subject's page instead
 
 ---
 
@@ -150,14 +149,14 @@ already in a group for that assignment.
 2. Under the assignment, the list shows enabled groups that still have capacity.
 3. Click **Join** next to the group you want, or **I'm Feeling Lucky** to join a random available group.
 
-> If the group-join lock is on, a message will indicate that joining is locked. Contact your admin or AM.
+> If the group-join lock is on, a message will indicate that joining is locked. Contact your admin or SM.
 
 ### Leaving a group
 
 1. On the **Dashboard**, your current group for each assignment is shown on the subject card.
 2. Click **Leave Group** next to the assignment you want to leave.
 
-> If the group-join lock is on, you cannot leave either. Contact your admin or AM.
+> If the group-join lock is on, you cannot leave either. Contact your admin or SM.
 
 ---
 
@@ -173,21 +172,21 @@ Setting up a new teaching period follows this order:
 5. **Assign users to groups** — let students self-join from their Dashboard, assign them manually, or import a CSV of
    user→group mappings per assignment.
 
-Optionally, create **Assignment Manager** accounts and give them assignments to manage (see
-[Choosing the managers of an assignment](#choosing-the-managers-of-an-assignment-admin-only)) — they can then run steps
-3–5 for their assignments.
+Optionally, create **Subject Manager** accounts and give them subjects to manage (see
+[Choosing the managers of a subject](#choosing-the-managers-of-a-subject-admin-only)) — they can then run steps 3–5 for
+their subjects.
 
 ---
 
-## Admin and Assignment Manager features
+## Admin and Subject Manager features
 
 ### Managing subjects and assignments
 
 Navigate to **Subjects** (📚 Subjects & Assignments) from the **Administration** panel on the Dashboard.
 
-The Subjects page lists the subjects you can see: Admins see all subjects; Assignment Managers see subjects containing
-assignments they manage (plus subjects they belong to). Click a subject to drill into its assignments, and click an
-assignment to open its groups.
+The Subjects page lists the subjects you can see: Admins see all subjects; Subject Managers see the subjects they manage
+(plus subjects they belong to). Click a subject to drill into its assignments, and click an assignment to open its
+groups.
 
 #### Creating a subject (Admin only)
 
@@ -202,15 +201,18 @@ assignment to open its groups.
 3. Enter the assignment name (unique within the subject).
 4. Click **Create**.
 
-#### Choosing the managers of an assignment (Admin only)
+#### Choosing the managers of a subject (Admin only)
 
 1. Open the subject.
-2. Click the **Assignment Managers** icon on the assignment's row.
-3. Select each account that must manage the assignment. Clear each account that must not.
+2. Click **Managers**.
+3. Select each account that must manage the subject. Clear each account that must not.
 4. Click **Save**.
 
-The list shows only accounts with the **Assignment Manager** role. If an account is not in the list, change its role on
-the Users page first. If no account is selected, only Admins can manage the assignment.
+The list shows only accounts with the **Subject Manager** role. If an account is not in the list, change its role on the
+Users page first. If no account is selected, only Admins can manage the subject.
+
+When the role of a Subject Manager changes, their subjects are cleared. If they become a Subject Manager again later,
+select their subjects again.
 
 #### Deleting a subject or assignment (Admin only) — typed confirmation
 
@@ -234,8 +236,8 @@ Because of this, deletion uses a **two-step typed confirmation**:
 Groups live **inside an assignment**. Navigate to **Subjects** → open a subject → open an assignment to reach its Groups
 page.
 
-> Group create, edit, enable/disable, and delete are available to **Admins** and to **Assignment Managers who manage
-> that assignment**. AMs who do not manage the assignment can view groups but not change them.
+> Group create, edit, enable/disable, and delete are available to **Admins** and to **Subject Managers who manage the
+> subject**. SMs who do not manage the subject can view groups but not change them.
 
 #### Creating a group
 
@@ -286,10 +288,10 @@ Where you manage users depends on your role:
 
 - **Admins** use the global **Users** page (Administration panel → **Users**). The Users page and the user import wizard
   are **Admin-only**.
-- **Assignment Managers** manage members inside a subject: open **Subjects** → the subject → the **Members** section. It
+- **Subject Managers** manage members inside a subject: open **Subjects** → the subject → the **Members** section. It
   lists the subject's members and offers **Suspend/Enable**, **Assign Group**, **Create User**, and **Send Setup Email**
-  actions for subjects where the AM manages an assignment. Admins see the same section, plus an **Add Existing User**
-  button to choose an existing account from a list.
+  actions for subjects the SM manages. Admins see the same section, plus an **Add Existing User** button to choose an
+  existing account from a list.
 
 If you use **Create User** in the Members section and the email already belongs to a student, the page shows whose
 account it is and asks if you want to add that student to the subject. Click **Add to subject** to confirm. The account
@@ -297,12 +299,12 @@ details do not change.
 
 #### Viewing and filtering users (Admin only)
 
-The Users page groups accounts into three sections: **Administrators** (admins and AMs), **Users without a subject**,
+The Users page groups accounts into three sections: **Administrators** (admins and SMs), **Users without a subject**,
 and **Users in subjects**. Each user row shows their subject enrolments and group memberships as
 `Subject › Assignment › Group`; suspended subject memberships are shown struck through with a **(suspended)** suffix.
 Use the filter bar to narrow the list:
 
-- **Role** — filter by `Admin`, `Assignment Manager`, or `User`
+- **Role** — filter by `Admin`, `Subject Manager`, or `User`
 - **Status** — filter by `Active`, `Inactive`, or `Pending`
 - **Subject** — show only users enrolled in a specific subject
 - **Search** — full-text search across name, username, email, and student ID
@@ -311,16 +313,17 @@ Each section has its own **Export** button to download the listed users as CSV.
 
 #### Creating a user
 
-Admins create users from the Users page as described below. Assignment Managers use **+ Create User** in a subject's
+Admins create users from the Users page as described below. Subject Managers use **+ Create User** in a subject's
 **Members** section instead — the form is the same, but the new user is automatically enrolled in that subject.
 
 1. Click **Add User** (top-right).
 2. Fill in the required fields (username, email, first name, last name).
 3. For a regular user, select at least one **Subject** — subject enrolment is required. Optionally pick an
    **Assignment** and **Group** for immediate group placement (the assignment must belong to a selected subject).
-4. For an **Assignment Manager**, optionally select the assignments they will manage.
+4. For a **Subject Manager**, optionally select the subject they will manage. You can choose more subjects later on each
+   subject page.
 5. Toggle **Send setup email** if you want the user to receive an account-setup email immediately (only Admins can
-   suppress this; Assignment Managers always send the email).
+   suppress this; Subject Managers always send the email).
 6. Click **Create**.
 
 The account is created in `pending` status. The user must set a password via the email link before logging in. If the
@@ -328,8 +331,7 @@ optional group placement fails (e.g. the group filled up in the meantime), the u
 warning tells you to place them manually. A warning also appears if the setup email was not sent. In that case, send it
 again later.
 
-> Only Admins can create Admin or Assignment Manager accounts. AMs can only enrol new users into subjects where they
-> manage an assignment.
+> Only Admins can create Admin or Subject Manager accounts. SMs can only enrol new users into subjects they manage.
 >
 > If SMTP is not configured (development only), setup links reach the backend logs only when `LOG_EMAIL_BODIES=true` is
 > set outside production; otherwise just a masked recipient is logged. In production, SMTP must be configured — links
@@ -351,7 +353,7 @@ again later.
 | Role              | Admin only                 |
 | Enabled           | Admin only                 |
 
-> AMs can edit only their own profile. A student has one account for all their subjects, so a change to the account
+> SMs can edit only their own profile. A student has one account for all their subjects, so a change to the account
 > shows in each subject. If a student's details are wrong, ask the student or an Admin to correct them. Only an Admin
 > can correct an email.
 
@@ -374,8 +376,8 @@ the whole account — to cut off a single subject only, use membership suspensio
 #### Suspending / re-enabling a subject membership
 
 Suspension is **per subject**: it removes a student's access to one subject without touching their account or their
-other subjects. It is available to Admins and to AMs managing an assignment in the subject. AMs can suspend and
-re-enable regular users only.
+other subjects. It is available to Admins and to SMs who manage the subject. SMs can suspend and re-enable regular users
+only.
 
 1. Open **Subjects** → the subject → **Members** section.
 2. Click the **Suspend** (ban) icon on the member's row and confirm in the warning dialog.
@@ -403,9 +405,9 @@ To (re)send account-setup emails to pending users from the Users page (Admin):
 - **Selected users** — select users using checkboxes, then click the **Send Setup Email** icon and confirm.
 - **All pending users** — click the **envelope** icon in the toolbar (with no selection) and confirm.
 
-Assignment Managers send setup emails from a subject's **Members** section — pending members show a **Send Setup Email**
-(envelope) icon on their row. AMs can only send to users enrolled in subjects where they manage an assignment, and an
-AM's "all pending users" send is limited to those subjects as well.
+Subject Managers send setup emails from a subject's **Members** section — pending members show a **Send Setup Email**
+(envelope) icon on their row. SMs can only send to users enrolled in subjects they manage, and an SM's "all pending
+users" send is limited to those subjects as well.
 
 ---
 
@@ -413,7 +415,7 @@ AM's "all pending users" send is limited to those subjects as well.
 
 Remember the placement rules: the user must be enrolled in the group's **parent subject** (this applies to Admins too),
 and a user can hold only **one group per assignment** — assigning a new group for the same assignment replaces the old
-one. AMs can only place users within assignments they manage.
+one. SMs can only place users within subjects they manage.
 
 There are three ways to assign users to groups:
 
@@ -438,7 +440,7 @@ existing members.
 #### Importing users (Users page, Admin only)
 
 The user import wizard imports accounts **into a target subject** — new and existing students in the file are enrolled
-in that subject. The wizard lives on the Admin-only Users page; Assignment Managers create users individually from a
+in that subject. The wizard lives on the Admin-only Users page; Subject Managers create users individually from a
 subject's Members section instead.
 
 1. Click the **Import** (upload) icon in the toolbar on the Users page.
@@ -463,7 +465,7 @@ A results summary shows how many accounts were imported (created or overwritten)
 **Keep their details**, it also shows how many existing students were added to the subject and how many were already in
 it. It also lists the users whose setup email was not sent.
 
-> Admin and Assignment Manager accounts are not imported. A student who is suspended in the subject stays suspended, and
+> Admin and Subject Manager accounts are not imported. A student who is suspended in the subject stays suspended, and
 > the summary shows how many there are.
 
 > **Overwrite** changes the student's account, so the new details show in all the student's subjects.
@@ -485,7 +487,7 @@ This wizard assigns existing users to existing groups **within one target assign
 - The wizard shows a preview of each row: user found/not found, group found/not found, and whether the assignment is
   valid.
 - Rows with issues are flagged — review them before proceeding. Typical skip reasons: user not found, group not found in
-  the target assignment, user not enrolled in the subject, group full, or the user is an admin/AM (they cannot be placed
+  the target assignment, user not enrolled in the subject, group full, or the user is an admin/SM (they cannot be placed
   in groups).
 
 **Step 3 — Import**
@@ -519,8 +521,8 @@ user–group placements. The file contains `email` and `group name` columns, rea
 Each assignment has its own lock. When one is **locked**, regular users cannot join or leave groups in _that_
 assignment; other assignments are unaffected and continue as normal.
 
-Admins, and the managers of that assignment, can still place and remove members while it is locked. Admins and
-Assignment Managers cannot join groups themselves.
+Admins, and the managers of the subject, can still place and remove members while it is locked. Admins and Subject
+Managers cannot join groups themselves.
 
 To toggle a lock:
 
@@ -536,7 +538,7 @@ Use the lock when you want to freeze assignments after a deadline (e.g. after gr
 ### Subjects, assignments, and enrolments
 
 Creating, renaming, and deleting subjects and assignments, choosing users to enrol from the list of all users, removing
-users from subjects, and setting which assignments an Assignment Manager manages are all Admin-only operations.
+users from subjects, and choosing the managers of a subject are all Admin-only operations.
 
 ### Changing a user's role
 
@@ -546,8 +548,8 @@ users from subjects, and setting which assignments an Assignment Manager manages
 
 > The built-in `admin` account's role cannot be changed.
 
-> **Warning:** Admins and Assignment Managers cannot be group members. If you change a user to one of these roles, they
-> are removed from all their groups. Changing the role back does not restore the groups.
+> **Warning:** Admins and Subject Managers cannot be group members. If you change a user to one of these roles, they are
+> removed from all their groups. Changing the role back does not restore the groups.
 
 ### Disabling the admin account
 

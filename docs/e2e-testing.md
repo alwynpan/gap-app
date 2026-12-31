@@ -74,7 +74,7 @@ tests/
     ├── auth.spec.js                  # Login, logout, unauthenticated access
     ├── access-control.spec.js        # Role-based route access
     ├── admin.spec.js                 # Admin CRUD: users and groups (incl. error paths)
-    ├── assignment-manager.spec.js    # AM capabilities and restrictions
+    ├── subject-manager.spec.js       # SM capabilities and restrictions
     ├── user.spec.js                  # Regular user: dashboard, group join/leave, group members
     ├── dashboard-advanced.spec.js    # Feeling Lucky, group join lock effect
     ├── forgot-password.spec.js       # ForgotPassword and SetPassword flows
@@ -171,12 +171,12 @@ Tests that each role can only reach pages they are authorized to see.
 | cannot access /groups — redirected to dashboard   | Users are blocked from the group-management page |
 | cannot access /settings — redirected to dashboard | Users are blocked from the settings page         |
 
-**Assignment manager**
+**Subject manager**
 
 | Test                                           | What it verifies                          |
 | ---------------------------------------------- | ----------------------------------------- |
 | cannot access /users — redirected to dashboard | The users list is admin-only              |
-| can manage groups in a managed assignment      | AMs manage groups in assignments they own |
+| can manage groups in a managed assignment      | SMs manage groups in subjects they manage |
 
 **Admin**
 
@@ -218,18 +218,18 @@ Tests the core create / edit / delete operations that only admins can perform, i
 
 ---
 
-### `assignment-manager.spec.js` — Assignment Manager Capabilities
+### `subject-manager.spec.js` — Subject Manager Capabilities
 
-Tests what an Assignment Manager can and cannot do.
+Tests what a Subject Manager can and cannot do.
 
 | Test                                                                      | What it verifies                                                |
 | ------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | cannot open /users — redirected to dashboard                              | The users list is admin-only                                    |
 | cannot open /users/import — redirected to dashboard                       | The import wizard is admin-only                                 |
-| /groups redirects to /subjects for an assignment manager                  | The old groups URL leads to the subjects list                   |
+| /groups redirects to /subjects for a subject manager                      | The old groups URL leads to the subjects list                   |
 | sees the Members section on a managed subject page                        | The subject page lists its members                              |
 | can suspend and re-enable a member from the subject page                  | Member suspension works in both directions                      |
-| can create a user in the managed subject via the Members section          | An AM adds users from the subject page                          |
+| can create a user in the managed subject via the Members section          | An SM adds users from the subject page                          |
 | is asked to add the student when the typed email already has an account   | The page names the account, then adds it with its own details   |
 | can assign a member to a group via the Members section Assign Group modal | The group is chosen in the modal and a success message is shown |
 
@@ -293,8 +293,8 @@ Tests the two-page password reset flow: submitting an email request and then usi
 
 ### `settings.spec.js` — Per-Assignment Join Lock Toggle
 
-Tests admin access to the Settings page and the per-assignment join lock toggles. Each assignment has its own lock; an
-assignment manager is exempt only from locks on assignments they manage.
+Tests admin access to the Settings page and the per-assignment join lock toggles. Each assignment has its own lock; a
+subject manager is exempt only from locks in subjects they manage.
 
 | Test                                                                 | What it verifies                                                                                                    |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -439,31 +439,31 @@ Tests the client-side filtering and UI states related to group capacity and memb
 
 ## Test Count Summary
 
-| Spec file                    |   Tests |
-| ---------------------------- | ------: |
-| `auth.spec.js`               |      13 |
-| `access-control.spec.js`     |      16 |
-| `register.spec.js`           |       6 |
-| `forgot-password.spec.js`    |      13 |
-| `change-password.spec.js`    |       3 |
-| `admin.spec.js`              |      11 |
-| `user.spec.js`               |       9 |
-| `assignment-manager.spec.js` |       8 |
-| `am-scoping.spec.js`         |       7 |
-| `subjects.spec.js`           |       9 |
-| `subject-landing.spec.js`    |       6 |
-| `subject-suspension.spec.js` |       3 |
-| `assignments.spec.js`        |       9 |
-| `hierarchy-workflow.spec.js` |       1 |
-| `groups-advanced.spec.js`    |      11 |
-| `join-constraints.spec.js`   |       4 |
-| `settings.spec.js`           |       6 |
-| `dashboard-advanced.spec.js` |       5 |
-| `users-advanced.spec.js`     |       7 |
-| `typed-deletion.spec.js`     |       6 |
-| `bulk-operations.spec.js`    |       4 |
-| `import-users.spec.js`       |       7 |
-| **Total**                    | **164** |
+| Spec file                         |   Tests |
+| --------------------------------- | ------: |
+| `auth.spec.js`                    |      13 |
+| `access-control.spec.js`          |      16 |
+| `register.spec.js`                |       6 |
+| `forgot-password.spec.js`         |      13 |
+| `change-password.spec.js`         |       3 |
+| `admin.spec.js`                   |      11 |
+| `user.spec.js`                    |       9 |
+| `subject-manager.spec.js`         |       8 |
+| `subject-manager-scoping.spec.js` |       8 |
+| `subjects.spec.js`                |       9 |
+| `subject-landing.spec.js`         |       6 |
+| `subject-suspension.spec.js`      |       3 |
+| `assignments.spec.js`             |       9 |
+| `hierarchy-workflow.spec.js`      |       1 |
+| `groups-advanced.spec.js`         |      11 |
+| `join-constraints.spec.js`        |       4 |
+| `settings.spec.js`                |       6 |
+| `dashboard-advanced.spec.js`      |       5 |
+| `users-advanced.spec.js`          |       7 |
+| `typed-deletion.spec.js`          |       6 |
+| `bulk-operations.spec.js`         |       4 |
+| `import-users.spec.js`            |       7 |
+| **Total**                         | **165** |
 
 ---
 

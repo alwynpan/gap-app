@@ -13,12 +13,14 @@ jest.mock('../../../src/context/AuthContext.jsx', () => ({
 const ASSIGNMENT_A = {
   id: 'a0000000-0000-4000-8000-000000000001',
   name: 'Assignment 1',
+  subject_id: 'b0000000-0000-4000-8000-000000000001',
   subject_name: 'Subject A',
   join_locked: false,
 };
 const ASSIGNMENT_B = {
   id: 'a0000000-0000-4000-8000-000000000002',
   name: 'Assignment 2',
+  subject_id: 'b0000000-0000-4000-8000-000000000002',
   subject_name: 'Subject B',
   join_locked: true,
 };
@@ -31,8 +33,8 @@ describe('Settings page', () => {
       user: { username: 'admin', email: 'admin@example.com', role: 'admin' },
       logout: mockLogout,
       isAdmin: true,
-      isAssignmentManager: true,
-      managedAssignmentIds: [],
+      isSubjectManager: true,
+      managedSubjectIds: [],
     });
   });
 
@@ -146,15 +148,15 @@ describe('Settings page', () => {
   });
 
   // /assignments also returns assignments from subjects a manager merely belongs
-  // to, but the lock endpoint requires exact management, so those rows would be
+  // to, but the lock endpoint requires managing the subject, so those rows would be
   // guaranteed-403 toggles.
-  it('hides assignments a manager does not actually manage', async () => {
+  it('hides assignments of subjects a manager only belongs to', async () => {
     useAuth.mockReturnValue({
-      user: { username: 'am1', role: 'assignment_manager' },
+      user: { username: 'am1', role: 'subject_manager' },
       logout: mockLogout,
       isAdmin: false,
-      isAssignmentManager: true,
-      managedAssignmentIds: [ASSIGNMENT_A.id],
+      isSubjectManager: true,
+      managedSubjectIds: [ASSIGNMENT_A.subject_id],
     });
     renderPage([ASSIGNMENT_A, ASSIGNMENT_B]);
 

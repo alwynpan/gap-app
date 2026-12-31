@@ -154,9 +154,9 @@ async function buildServer({ logger: disableLogger } = {}) {
           users: {
             list: 'GET /api/users (admin)',
             get: 'GET /api/users/:id',
-            create: 'POST /api/users (admin/assignment_manager)',
+            create: 'POST /api/users (admin/subject_manager)',
             update: 'PUT /api/users/:id (admin, or self)',
-            updateGroup: 'PUT /api/users/:id/group (admin/assignment_manager)',
+            updateGroup: 'PUT /api/users/:id/group (admin/subject_manager)',
             delete: 'DELETE /api/users/:id (admin)',
           },
           groups: {
@@ -173,9 +173,11 @@ async function buildServer({ logger: disableLogger } = {}) {
             create: 'POST /api/subjects (admin)',
             update: 'PUT /api/subjects/:id (admin)',
             delete: 'DELETE /api/subjects/:id (admin)',
-            listUsers: 'GET /api/subjects/:id/users (admin/assignment_manager)',
+            listUsers: 'GET /api/subjects/:id/users (admin/subject_manager)',
             addUsers: 'POST /api/subjects/:id/users (admin)',
             removeUser: 'DELETE /api/subjects/:id/users/:userId (admin)',
+            listManagers: 'GET /api/subjects/:id/managers (admin)',
+            setManagers: 'PUT /api/subjects/:id/managers (admin)',
           },
           assignments: {
             list: 'GET /api/assignments',
@@ -184,8 +186,6 @@ async function buildServer({ logger: disableLogger } = {}) {
             update: 'PUT /api/assignments/:id (admin)',
             delete: 'DELETE /api/assignments/:id (admin)',
             listGroups: 'GET /api/assignments/:id/groups',
-            listManagers: 'GET /api/assignments/:id/managers (admin)',
-            setManagers: 'PUT /api/assignments/:id/managers (admin)',
             exportMappings: 'GET /api/assignments/:id/export-mappings (admin/manager)',
             importMappings: 'POST /api/assignments/:id/import-mappings (admin/manager)',
             setJoinLock: 'PUT /api/assignments/:id/join-lock (admin/manager)',

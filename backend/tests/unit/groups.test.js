@@ -24,12 +24,13 @@ const MISSING_GROUP_ID = '10000000-0000-4000-8000-000000000999';
 const ASSIGNMENT_ID = '20000000-0000-4000-8000-000000000001';
 const OTHER_ASSIGNMENT_ID = '20000000-0000-4000-8000-000000000002';
 const SUBJECT_ID = '30000000-0000-4000-8000-000000000001';
+const OTHER_SUBJECT_ID = '30000000-0000-4000-8000-000000000002';
 const ADMIN_ID = '00000000-0000-4000-8000-000000000001';
 const AM_ID = '00000000-0000-4000-8000-000000000002';
 const USER_ID = '00000000-0000-4000-8000-000000000010';
 
 const adminUser = () => ({ id: ADMIN_ID, role: 'admin' });
-const amUser = () => ({ id: AM_ID, role: 'assignment_manager' });
+const amUser = () => ({ id: AM_ID, role: 'subject_manager' });
 const plainUser = () => ({ id: USER_ID, role: 'user' });
 
 const mockGroupRow = (overrides = {}) => ({
@@ -58,8 +59,8 @@ describe('Groups Routes', () => {
     put: jest.fn(),
     delete: jest.fn(),
     requireAdmin: jest.fn().mockResolvedValue(true),
-    requireAssignmentManager: jest.fn().mockResolvedValue(true),
-    assertManagesAssignment: jest.fn().mockResolvedValue(true),
+    requireSubjectManager: jest.fn().mockResolvedValue(true),
+    assertManagesSubject: jest.fn().mockResolvedValue(true),
   });
 
   const captureHandlers = (mockFastify) => {
@@ -93,9 +94,9 @@ describe('Groups Routes', () => {
 
   const mockReply = () => ({ code: jest.fn().mockReturnThis(), send: jest.fn() });
 
-  const denyManagesAssignment = (mockFastify) => {
-    mockFastify.assertManagesAssignment.mockImplementation(async (request, reply) => {
-      reply.code(403).send({ error: 'Forbidden: You do not manage this assignment' });
+  const denyManagesSubject = (mockFastify) => {
+    mockFastify.assertManagesSubject.mockImplementation(async (request, reply) => {
+      reply.code(403).send({ error: 'Forbidden: You do not manage this subject' });
       return false;
     });
   };
@@ -208,24 +209,24 @@ describe('Groups Routes', () => {
       expect(UserGroup.getMembers).not.toHaveBeenCalled();
     });
 
-    it('allows an assignment manager who manages the assignment', async () => {
+    it('allows a subject manager who manages the subject', async () => {
       const { handlers } = setupRoute();
       Group.findById.mockResolvedValue(mockGroupRow());
       Subject.isMember.mockResolvedValue(false);
-      Assignment.isManager.mockResolvedValue(true);
+      Subject.isManager.mockResolvedValue(true);
       UserGroup.getMembers.mockResolvedValue([]);
       const reply = mockReply();
       await handlers['/groups/:id_get']({ user: amUser(), params: { id: GROUP_ID } }, reply);
-      expect(Assignment.isManager).toHaveBeenCalledWith(AM_ID, ASSIGNMENT_ID);
+      expect(Subject.isManager).toHaveBeenCalledWith(SUBJECT_ID, AM_ID);
       expect(reply.code).not.toHaveBeenCalledWith(403);
       expect(reply.send).toHaveBeenCalledWith(expect.objectContaining({ members: [] }));
     });
 
-    it('rejects an assignment manager who does not manage the assignment', async () => {
+    it('rejects a subject manager who does not manage the subject', async () => {
       const { handlers } = setupRoute();
       Group.findById.mockResolvedValue(mockGroupRow());
       Subject.isMember.mockResolvedValue(false);
-      Assignment.isManager.mockResolvedValue(false);
+      Subject.isManager.mockResolvedValue(false);
       const reply = mockReply();
       await handlers['/groups/:id_get']({ user: amUser(), params: { id: GROUP_ID } }, reply);
       expect(reply.code).toHaveBeenCalledWith(403);
@@ -297,15 +298,15 @@ describe('Groups Routes', () => {
       expect(Group.create).not.toHaveBeenCalled();
     });
 
-    it('returns 403 when user does not manage the assignment', async () => {
+    it('returns 403 when user does not manage the subject', async () => {
       const { mockFastify, handlers } = setupRoute();
-      denyManagesAssignment(mockFastify);
+      denyManagesSubject(mockFastify);
       const reply = mockReply();
       const request = { user: plainUser(), body: { assignmentId: ASSIGNMENT_ID, name: 'Team A' } };
       await handlers['/groups_post'](request, reply);
-      expect(mockFastify.assertManagesAssignment).toHaveBeenCalledWith(request, reply, ASSIGNMENT_ID);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, reply, SUBJECT_ID);
       expect(reply.code).toHaveBeenCalledWith(403);
-      expect(reply.send).toHaveBeenCalledWith({ error: 'Forbidden: You do not manage this assignment' });
+      expect(reply.send).toHaveBeenCalledWith({ error: 'Forbidden: You do not manage this subject' });
       expect(Group.create).not.toHaveBeenCalled();
     });
 
@@ -432,13 +433,13 @@ describe('Groups Routes', () => {
       expect(reply.send).toHaveBeenCalledWith({ error: 'Assignment not found' });
     });
 
-    it('returns 403 when user does not manage the assignment', async () => {
+    it('returns 403 when user does not manage the subject', async () => {
       const { mockFastify, handlers } = setupRoute();
-      denyManagesAssignment(mockFastify);
+      denyManagesSubject(mockFastify);
       const reply = mockReply();
       const request = { user: amUser(), body: { assignmentId: ASSIGNMENT_ID, groups: [{ name: 'A' }] } };
       await handlers['/groups/bulk_post'](request, reply);
-      expect(mockFastify.assertManagesAssignment).toHaveBeenCalledWith(request, reply, ASSIGNMENT_ID);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, reply, SUBJECT_ID);
       expect(reply.code).toHaveBeenCalledWith(403);
       expect(Group.bulkCreate).not.toHaveBeenCalled();
     });
@@ -563,13 +564,13 @@ describe('Groups Routes', () => {
       expect(reply.send).toHaveBeenCalledWith({ error: 'Group not found' });
     });
 
-    it('returns 403 when user does not manage the group assignment', async () => {
+    it('returns 403 when user does not manage the subject', async () => {
       const { mockFastify, handlers } = setupRoute();
-      denyManagesAssignment(mockFastify);
+      denyManagesSubject(mockFastify);
       const reply = mockReply();
       const request = { user: plainUser(), params: { id: GROUP_ID }, body: { name: 'X' } };
       await handlers['/groups/:id_put'](request, reply);
-      expect(mockFastify.assertManagesAssignment).toHaveBeenCalledWith(request, reply, ASSIGNMENT_ID);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, reply, SUBJECT_ID);
       expect(reply.code).toHaveBeenCalledWith(403);
       expect(Group.update).not.toHaveBeenCalled();
     });
@@ -722,13 +723,13 @@ describe('Groups Routes', () => {
       expect(Group.delete).not.toHaveBeenCalled();
     });
 
-    it('returns 403 when user does not manage the group assignment', async () => {
+    it('returns 403 when user does not manage the subject', async () => {
       const { mockFastify, handlers } = setupRoute();
-      denyManagesAssignment(mockFastify);
+      denyManagesSubject(mockFastify);
       const reply = mockReply();
       const request = { user: plainUser(), params: { id: GROUP_ID } };
       await handlers['/groups/:id_delete'](request, reply);
-      expect(mockFastify.assertManagesAssignment).toHaveBeenCalledWith(request, reply, ASSIGNMENT_ID);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, reply, SUBJECT_ID);
       expect(reply.code).toHaveBeenCalledWith(403);
       expect(Group.delete).not.toHaveBeenCalled();
     });
@@ -762,13 +763,13 @@ describe('Groups Routes', () => {
       expect(reply.code).toHaveBeenCalledWith(401);
     });
 
-    it('returns reply when assignment manager check fails in preHandler', async () => {
+    it('returns reply when subject manager check fails in preHandler', async () => {
       const { mockFastify, handlers } = setupRoute();
-      mockFastify.requireAssignmentManager.mockResolvedValue(false);
+      mockFastify.requireSubjectManager.mockResolvedValue(false);
       const reply = mockReply();
       const request = { user: plainUser() };
       const result = await handlers['/groups/bulk_delete_pre'](request, reply);
-      expect(mockFastify.requireAssignmentManager).toHaveBeenCalledWith(request, reply);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, reply);
       expect(result).toBe(reply);
     });
 
@@ -811,44 +812,46 @@ describe('Groups Routes', () => {
     });
 
     it('deletes deduplicated groups as admin without manager scope checks', async () => {
-      const { handlers } = setupRoute();
+      const { mockFastify, handlers } = setupRoute();
       Group.bulkDelete.mockResolvedValue(2);
       const reply = mockReply();
       await handlers['/groups/bulk_delete'](
         { user: adminUser(), body: { ids: [GROUP_ID, OTHER_GROUP_ID, GROUP_ID] } },
         reply
       );
-      expect(Assignment.isManager).not.toHaveBeenCalled();
+      expect(mockFastify.assertManagesSubject).not.toHaveBeenCalled();
       expect(Group.bulkDelete).toHaveBeenCalledWith([GROUP_ID, OTHER_GROUP_ID]);
       expect(reply.send).toHaveBeenCalledWith({ message: 'Groups deleted successfully', deleted: 2 });
     });
 
-    it('allows assignment manager who manages all affected assignments', async () => {
-      const { handlers } = setupRoute();
+    it('checks each affected subject once for a subject manager', async () => {
+      const { mockFastify, handlers } = setupRoute();
       Group.findByIds.mockResolvedValue([
-        { id: GROUP_ID, assignment_id: ASSIGNMENT_ID, name: 'Team A' },
-        { id: OTHER_GROUP_ID, assignment_id: ASSIGNMENT_ID, name: 'Team B' },
+        { id: GROUP_ID, assignment_id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'Team A' },
+        { id: OTHER_GROUP_ID, assignment_id: OTHER_ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'Team B' },
       ]);
-      Assignment.isManager.mockResolvedValue(true);
       Group.bulkDelete.mockResolvedValue(2);
       const reply = mockReply();
-      await handlers['/groups/bulk_delete']({ user: amUser(), body: { ids: [GROUP_ID, OTHER_GROUP_ID] } }, reply);
+      const request = { user: amUser(), body: { ids: [GROUP_ID, OTHER_GROUP_ID] } };
+      await handlers['/groups/bulk_delete'](request, reply);
       expect(Group.findByIds).toHaveBeenCalledWith([GROUP_ID, OTHER_GROUP_ID]);
-      expect(Assignment.isManager).toHaveBeenCalledWith(AM_ID, ASSIGNMENT_ID);
+      expect(mockFastify.assertManagesSubject.mock.calls).toEqual([[request, reply, SUBJECT_ID]]);
       expect(reply.send).toHaveBeenCalledWith({ message: 'Groups deleted successfully', deleted: 2 });
     });
 
-    it('rejects assignment manager who does not manage one of the assignments', async () => {
-      const { handlers } = setupRoute();
+    it('deletes nothing when a subject manager does not manage one of the subjects', async () => {
+      const { mockFastify, handlers } = setupRoute();
       Group.findByIds.mockResolvedValue([
-        { id: GROUP_ID, assignment_id: ASSIGNMENT_ID, name: 'Team A' },
-        { id: OTHER_GROUP_ID, assignment_id: OTHER_ASSIGNMENT_ID, name: 'Team B' },
+        { id: GROUP_ID, assignment_id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'Team A' },
+        { id: OTHER_GROUP_ID, assignment_id: OTHER_ASSIGNMENT_ID, subject_id: OTHER_SUBJECT_ID, name: 'Team B' },
       ]);
-      Assignment.isManager.mockImplementation(async (_userId, assignmentId) => assignmentId === ASSIGNMENT_ID);
+      mockFastify.assertManagesSubject.mockImplementation(async (_request, _reply, id) => id === SUBJECT_ID);
       const reply = mockReply();
-      await handlers['/groups/bulk_delete']({ user: amUser(), body: { ids: [GROUP_ID, OTHER_GROUP_ID] } }, reply);
-      expect(reply.code).toHaveBeenCalledWith(403);
-      expect(reply.send).toHaveBeenCalledWith({ error: 'Forbidden: You do not manage this assignment' });
+      const result = await handlers['/groups/bulk_delete'](
+        { user: amUser(), body: { ids: [GROUP_ID, OTHER_GROUP_ID] } },
+        reply
+      );
+      expect(result).toBe(reply);
       expect(Group.bulkDelete).not.toHaveBeenCalled();
     });
 
@@ -899,11 +902,11 @@ describe('Groups Routes', () => {
 
     it.each([
       ['admin', adminUser],
-      ['managing assignment_manager', amUser],
+      ['managing subject_manager', amUser],
     ])('gives %s no exemption from the lock when joining', async (_label, caller) => {
       const { handlers } = setupRoute();
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, join_locked: true });
-      Assignment.isManager.mockResolvedValue(true);
+      Subject.isManager.mockResolvedValue(true);
       const reply = mockReply();
       await handlers['/groups/:id/join_post']({ user: caller(), params: { id: GROUP_ID } }, reply);
       expect(reply.code).toHaveBeenCalledWith(403);
@@ -1041,14 +1044,14 @@ describe('Groups Routes', () => {
       expect(reply.code).not.toHaveBeenCalledWith(403);
     });
 
-    // The exemption is assignment-scoped, so it depends on managing THIS assignment.
+    // The exemption is subject-scoped, so it depends on managing THIS subject.
     it.each([
       [true, 'allows the managing'],
       [false, 'blocks a non-managing'],
-    ])('when manages=%s, %s assignment_manager leaving a locked assignment', async (manages) => {
+    ])('when manages=%s, %s subject_manager leaving a locked assignment', async (manages) => {
       const { handlers } = setupRoute();
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, join_locked: true });
-      Assignment.isManager.mockResolvedValue(manages);
+      Subject.isManager.mockResolvedValue(manages);
       UserGroup.leaveGroup.mockResolvedValue({ user_id: AM_ID, group_id: GROUP_ID, assignment_id: ASSIGNMENT_ID });
       const reply = mockReply();
       await handlers['/groups/:id/leave_post']({ user: amUser(), params: { id: GROUP_ID } }, reply);

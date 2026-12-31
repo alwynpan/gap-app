@@ -77,23 +77,24 @@ const asPlainUser = () => ({
   isAuthenticated: true,
   loading: false,
   isAdmin: false,
-  isAssignmentManager: false,
+  isSubjectManager: false,
   user: { username: 'member', role: 'user' },
 });
 
-const asAssignmentManager = () => ({
+const asSubjectManager = () => ({
   isAuthenticated: true,
   loading: false,
   isAdmin: false,
-  isAssignmentManager: true,
-  user: { username: 'tm', role: 'assignment_manager' },
+  isSubjectManager: true,
+  user: { username: 'tm', role: 'subject_manager' },
+  managedSubjectIds: [],
 });
 
 const asAdmin = () => ({
   isAuthenticated: true,
   loading: false,
   isAdmin: true,
-  isAssignmentManager: true,
+  isSubjectManager: true,
   user: { username: 'admin', role: 'admin' },
 });
 
@@ -104,7 +105,7 @@ describe('App', () => {
       isAuthenticated: false,
       loading: false,
       isAdmin: false,
-      isAssignmentManager: false,
+      isSubjectManager: false,
       user: null,
     });
   });
@@ -142,7 +143,7 @@ describe('App', () => {
       isAuthenticated: false,
       loading: false,
       isAdmin: false,
-      isAssignmentManager: false,
+      isSubjectManager: false,
       user: null,
       registrationEnabled: false,
       registrationConfigLoading: true,
@@ -162,7 +163,7 @@ describe('App', () => {
       isAuthenticated: false,
       loading: false,
       isAdmin: false,
-      isAssignmentManager: false,
+      isSubjectManager: false,
       user: null,
       registrationEnabled: true,
       registrationConfigLoading: false,
@@ -179,7 +180,7 @@ describe('App', () => {
       isAuthenticated: false,
       loading: false,
       isAdmin: false,
-      isAssignmentManager: false,
+      isSubjectManager: false,
       user: null,
       registrationEnabled: false,
       registrationConfigLoading: false,
@@ -212,8 +213,8 @@ describe('App', () => {
       expect(screen.getByText('Users Page')).toBeInTheDocument();
     });
 
-    it('redirects assignment managers from /users to dashboard', () => {
-      useAuth.mockReturnValue(asAssignmentManager());
+    it('redirects subject managers from /users to dashboard', () => {
+      useAuth.mockReturnValue(asSubjectManager());
 
       window.history.pushState({}, '', '/users');
       render(<App />);
@@ -241,8 +242,8 @@ describe('App', () => {
       expect(screen.getByText('Import Users Page')).toBeInTheDocument();
     });
 
-    it('redirects assignment managers from /users/import to dashboard', () => {
-      useAuth.mockReturnValue(asAssignmentManager());
+    it('redirects subject managers from /users/import to dashboard', () => {
+      useAuth.mockReturnValue(asSubjectManager());
 
       window.history.pushState({}, '', '/users/import');
       render(<App />);
@@ -253,8 +254,8 @@ describe('App', () => {
   });
 
   describe('/subjects routes', () => {
-    it('renders subjects page for assignment managers', () => {
-      useAuth.mockReturnValue(asAssignmentManager());
+    it('renders subjects page for subject managers', () => {
+      useAuth.mockReturnValue(asSubjectManager());
 
       window.history.pushState({}, '', '/subjects');
       render(<App />);
@@ -281,8 +282,8 @@ describe('App', () => {
       expect(screen.queryByText('Subjects Page')).not.toBeInTheDocument();
     });
 
-    it('renders subject detail page at /subjects/:subjectId for assignment managers', () => {
-      useAuth.mockReturnValue(asAssignmentManager());
+    it('renders subject detail page at /subjects/:subjectId for subject managers', () => {
+      useAuth.mockReturnValue(asSubjectManager());
 
       window.history.pushState({}, '', '/subjects/11111111-1111-4111-8111-111111111111');
       render(<App />);
@@ -300,8 +301,8 @@ describe('App', () => {
       expect(screen.queryByText('Subject Detail Page')).not.toBeInTheDocument();
     });
 
-    it('renders groups page at /subjects/:subjectId/assignments/:assignmentId for assignment managers', () => {
-      useAuth.mockReturnValue(asAssignmentManager());
+    it('renders groups page at /subjects/:subjectId/assignments/:assignmentId for subject managers', () => {
+      useAuth.mockReturnValue(asSubjectManager());
 
       window.history.pushState({}, '', '/subjects/s1/assignments/a1');
       render(<App />);
@@ -321,8 +322,8 @@ describe('App', () => {
   });
 
   describe('/groups legacy routes', () => {
-    it('redirects /groups to /subjects for assignment managers', () => {
-      useAuth.mockReturnValue(asAssignmentManager());
+    it('redirects /groups to /subjects for subject managers', () => {
+      useAuth.mockReturnValue(asSubjectManager());
 
       window.history.pushState({}, '', '/groups');
       render(<App />);
@@ -341,8 +342,8 @@ describe('App', () => {
       expect(screen.queryByText('Groups Page')).not.toBeInTheDocument();
     });
 
-    it('keeps /groups/import for assignment managers', () => {
-      useAuth.mockReturnValue(asAssignmentManager());
+    it('keeps /groups/import for subject managers', () => {
+      useAuth.mockReturnValue(asSubjectManager());
 
       window.history.pushState({}, '', '/groups/import');
       render(<App />);

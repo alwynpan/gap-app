@@ -8,6 +8,7 @@ const {
   updateSubjectSchema,
   addSubjectUsersSchema,
   setMemberEnabledSchema,
+  setSubjectManagersSchema,
   validateUUID,
 } = require('../utils/schemas');
 const { logger } = require('../utils/logger');
@@ -58,13 +59,10 @@ async function subjectsRoutes(fastify, _options) {
         let subjects;
         if (role === 'admin') {
           subjects = rows;
-        } else if (role === 'assignment_manager') {
-          // Subjects containing assignments they manage, union subjects they are members of
-          const [managed, memberOf] = await Promise.all([
-            Assignment.findManagedBy(userId),
-            Subject.findForUser(userId),
-          ]);
-          const allowedIds = new Set([...managed.map((a) => a.subject_id), ...memberOf.map((s) => s.id)]);
+        } else if (role === 'subject_manager') {
+          // Subjects they manage or are members of
+          const [managed, memberOf] = await Promise.all([Subject.findManagedBy(userId), Subject.findForUser(userId)]);
+          const allowedIds = new Set([...managed, ...memberOf].map((s) => s.id));
           subjects = rows.filter((s) => allowedIds.has(s.id));
         } else {
           const memberOf = await Subject.findForUser(userId);
@@ -80,7 +78,7 @@ async function subjectsRoutes(fastify, _options) {
     }
   );
 
-  // Get subject by ID with its assignments (admin, subject member, or managing AM)
+  // Get subject by ID with its assignments (admin, subject member, or its manager)
   fastify.get(
     '/subjects/:id',
     {
@@ -107,8 +105,8 @@ async function subjectsRoutes(fastify, _options) {
         if (!allowed) {
           allowed = await Subject.isMember(subjectId, userId);
         }
-        if (!allowed && role === 'assignment_manager') {
-          allowed = await Assignment.managesAnyInSubject(userId, subjectId);
+        if (!allowed && role === 'subject_manager') {
+          allowed = await Subject.isManager(subjectId, userId);
         }
         if (!allowed) {
           return reply.code(403).send({ error: 'Forbidden: You do not have access to this subject' });
@@ -250,7 +248,7 @@ async function subjectsRoutes(fastify, _options) {
     }
   );
 
-  // Get subject members (admin, or AM managing an assignment in the subject)
+  // Get subject members (admin, or its manager)
   fastify.get(
     '/subjects/:id/users',
     {
@@ -272,12 +270,9 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Subject not found' });
         }
 
-        const { role, id: userId } = request.user;
-        const allowed =
-          role === 'admin' ||
-          (role === 'assignment_manager' && (await Assignment.managesAnyInSubject(userId, subjectId)));
+        const allowed = await fastify.assertManagesSubject(request, reply, subjectId);
         if (!allowed) {
-          return reply.code(403).send({ error: 'Forbidden: You do not have access to this subject' });
+          return reply;
         }
 
         const users = await Subject.getMembers(subjectId);
@@ -310,7 +305,7 @@ async function subjectsRoutes(fastify, _options) {
   );
 
   // Add users to subject: admins by user ID, or one student by exact email (admin,
-  // or AM managing an assignment in the subject)
+  // or its manager)
   fastify.post(
     '/subjects/:id/users',
     {
@@ -318,7 +313,7 @@ async function subjectsRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.checkRole(request, reply, ['admin', 'assignment_manager']);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -341,14 +336,12 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Subject not found' });
         }
 
-        const { role, id: callerId } = request.user;
-        if (role !== 'admin') {
-          if (!(await Assignment.managesAnyInSubject(callerId, subjectId))) {
-            return reply.code(403).send({ error: 'Forbidden: You do not have access to this subject' });
-          }
-          if (!body.email) {
-            return reply.code(403).send({ error: 'Forbidden: Only admins can add users by ID' });
-          }
+        const manages = await fastify.assertManagesSubject(request, reply, subjectId);
+        if (!manages) {
+          return reply;
+        }
+        if (request.user.role !== 'admin' && !body.email) {
+          return reply.code(403).send({ error: 'Forbidden: Only admins can add users by ID' });
         }
 
         let userIds = body.userIds;
@@ -376,9 +369,8 @@ async function subjectsRoutes(fastify, _options) {
     }
   );
 
-  // Enable or suspend a subject member (admin, or AM managing an assignment in
-  // the subject) — suspension transactionally removes the user's group
-  // memberships within the subject
+  // Enable or suspend a subject member (admin, or its manager) — suspension
+  // transactionally removes the user's group memberships within the subject
   fastify.put(
     '/subjects/:id/users/:userId',
     {
@@ -399,12 +391,9 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(400).send({ error: 'Invalid user ID' });
         }
 
-        const { role, id: callerId } = request.user;
-        const allowed =
-          role === 'admin' ||
-          (role === 'assignment_manager' && (await Assignment.managesAnyInSubject(callerId, subjectId)));
+        const allowed = await fastify.assertManagesSubject(request, reply, subjectId);
         if (!allowed) {
-          return reply.code(403).send({ error: 'Forbidden: You do not have access to this subject' });
+          return reply;
         }
 
         const { data: body, error: validationError } = parseBody(setMemberEnabledSchema, request.body);
@@ -418,7 +407,7 @@ async function subjectsRoutes(fastify, _options) {
         }
 
         const updated = await Subject.setMemberEnabled(subjectId, userId, body.enabled, {
-          regularUsersOnly: role !== 'admin',
+          regularUsersOnly: request.user.role !== 'admin',
         });
         if (!updated) {
           return reply.code(404).send({ error: 'User is not a member of this subject' });
@@ -478,6 +467,81 @@ async function subjectsRoutes(fastify, _options) {
       } catch (error) {
         logger.error('Remove subject user error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to remove user from subject' });
+      }
+    }
+  );
+
+  // Get subject managers (admin only)
+  fastify.get(
+    '/subjects/:id/managers',
+    {
+      preHandler: async (request, reply) => {
+        if (!request.user) {
+          return reply.code(401).send({ error: 'Unauthorized' });
+        }
+        const allowed = await fastify.requireAdmin(request, reply);
+        if (!allowed) {
+          return reply;
+        }
+      },
+    },
+    async (request, reply) => {
+      try {
+        const subjectId = request.params.id;
+        if (!validateUUID(subjectId)) {
+          return reply.code(400).send({ error: 'Invalid subject ID' });
+        }
+
+        const subject = await Subject.findById(subjectId);
+        if (!subject) {
+          return reply.code(404).send({ error: 'Subject not found' });
+        }
+
+        const managers = await Subject.getManagers(subjectId);
+        return reply.send({ managers });
+      } catch (error) {
+        logger.error('Get subject managers error', { err: error.message, code: error.code });
+        return reply.code(500).send({ error: 'Failed to retrieve managers' });
+      }
+    }
+  );
+
+  // Replace subject managers (admin only)
+  fastify.put(
+    '/subjects/:id/managers',
+    {
+      preHandler: async (request, reply) => {
+        if (!request.user) {
+          return reply.code(401).send({ error: 'Unauthorized' });
+        }
+        const allowed = await fastify.requireAdmin(request, reply);
+        if (!allowed) {
+          return reply;
+        }
+      },
+    },
+    async (request, reply) => {
+      try {
+        const subjectId = request.params.id;
+        if (!validateUUID(subjectId)) {
+          return reply.code(400).send({ error: 'Invalid subject ID' });
+        }
+
+        const { data: body, error: validationError } = parseBody(setSubjectManagersSchema, request.body);
+        if (validationError) {
+          return reply.code(400).send({ error: validationError });
+        }
+
+        // The model checks the subject, the users and their roles under its locks
+        await Subject.setManagers(subjectId, body.userIds);
+        const managers = await Subject.getManagers(subjectId);
+        return reply.send({ message: 'Subject managers updated successfully', managers });
+      } catch (error) {
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
+        logger.error('Set subject managers error', { err: error.message, code: error.code });
+        return reply.code(500).send({ error: 'Failed to update managers' });
       }
     }
   );

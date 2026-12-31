@@ -48,17 +48,17 @@ backend/
 
 ## Test Coverage
 
-| Suite                 | Tests | Focus                                                                 |
-| --------------------- | ----: | --------------------------------------------------------------------- |
-| `users.test.js`       |   106 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
-| `groups.test.js`      |    56 | Group CRUD, capacity, join/leave, per-assignment placement            |
-| `assignments.test.js` |    58 | Assignment CRUD, manager assignment, join lock, mapping import/export |
-| `subjects.test.js`    |    60 | Subject CRUD, enrolment, per-subject suspension, cascade deletion     |
-| `auth.test.js`        |    34 | Login, registration, password reset, principal revocation             |
-| `migrations.test.js`  |     8 | Legacy pre-UUID database upgrade and convergence with a fresh install |
-| `concurrency.test.js` |    16 | Overlapping placements, admin and manager changes, password links     |
-| `server.test.js`      |     1 | Health check used by the production Docker image                      |
-| **Total**             |   339 |                                                                       |
+| Suite                 | Tests | Focus                                                                       |
+| --------------------- | ----: | --------------------------------------------------------------------------- |
+| `users.test.js`       |   109 | User CRUD, SM subject scoping, bulk import/delete, setup emails             |
+| `groups.test.js`      |    57 | Group CRUD, capacity, join/leave, per-assignment placement                  |
+| `assignments.test.js` |    53 | Assignment CRUD, join lock, mapping import/export                           |
+| `subjects.test.js`    |    65 | Subject CRUD, managers, enrolment, per-subject suspension, cascade deletion |
+| `auth.test.js`        |    34 | Login, registration, password reset, principal revocation                   |
+| `migrations.test.js`  |    12 | Legacy pre-UUID database upgrade and convergence with a fresh install       |
+| `concurrency.test.js` |    20 | Overlapping placements, admin and manager changes, password links           |
+| `server.test.js`      |     1 | Health check used by the production Docker image                            |
+| **Total**             |   351 |                                                                             |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
@@ -92,12 +92,12 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ---
 
-### `users.test.js` — 106 tests
+### `users.test.js` — 109 tests
 
 | Endpoint                      | Scenario                                                                     |
 | ----------------------------- | ---------------------------------------------------------------------------- |
 | `GET /api/users`              | ✅ Admin can list users                                                      |
-|                               | ✅ Assignment manager → 403 (admin-only)                                     |
+|                               | ✅ Subject manager → 403 (admin-only)                                        |
 |                               | ✅ Regular user → 403                                                        |
 |                               | ✅ No token → 401                                                            |
 |                               | ✅ Filter by `role=admin`                                                    |
@@ -106,7 +106,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ Invalid status filter → 400                                               |
 |                               | ✅ Combined filters (`role=user&status=active`)                              |
 | `GET /api/users/:id`          | ✅ Admin gets any user                                                       |
-|                               | ✅ Assignment manager sees only data in subjects they manage                 |
+|                               | ✅ Subject manager sees only data in subjects they manage                    |
 |                               | ✅ User gets own profile                                                     |
 |                               | ✅ User cannot get another user → 403                                        |
 |                               | ✅ Non-existent user → 404                                                   |
@@ -114,8 +114,8 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ `password_hash` not exposed                                               |
 | `POST /api/users`             | ✅ Admin creates user (pending status)                                       |
 |                               | ✅ Setup email not sent → user created, response has a warning               |
-|                               | ✅ Admin creates assignment_manager                                          |
-|                               | ✅ Assignment manager cannot create admin → 403                              |
+|                               | ✅ Admin creates subject_manager                                             |
+|                               | ✅ Subject manager cannot create admin → 403                                 |
 |                               | ✅ Regular user cannot create users → 403                                    |
 |                               | ✅ Duplicate username → 409                                                  |
 |                               | ✅ Duplicate email → 409                                                     |
@@ -126,9 +126,9 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ Changing the role to staff removes all groups, keeps enrolments           |
 |                               | ✅ Admin disables user                                                       |
 |                               | ✅ Cannot disable built-in admin → 400                                       |
-|                               | ✅ Assignment manager cannot edit admins or students they manage → 403       |
+|                               | ✅ Subject manager cannot edit admins or students they manage → 403          |
 |                               | ✅ Username change prevented → 400                                           |
-|                               | ✅ Student or AM changing their own email → 403, nothing saved               |
+|                               | ✅ Student or SM changing their own email → 403, nothing saved               |
 | `PUT /api/users/:id/group`    | ✅ Admin assigns user to group                                               |
 |                               | ✅ Admin removes user from group (null)                                      |
 |                               | ✅ Removal that names an earlier group → 409, new placement kept             |
@@ -154,51 +154,51 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ An email ignored by conflictAction=skip can be used by a new student      |
 |                               | ✅ A new or existing student repeated in the payload is counted once         |
 |                               | ✅ conflictAction=skip does not enrol staff accounts → error entry           |
-|                               | ✅ AM can enrol any existing student, details unchanged                      |
-|                               | ✅ AM row with the wrong email for an outside student → error entry          |
+|                               | ✅ SM can enrol any existing student, details unchanged                      |
+|                               | ✅ SM row with the wrong email for an outside student → error entry          |
 |                               | ✅ Overwrite existing (conflictAction=overwrite)                             |
 |                               | ✅ Student IDs are replaced or removed only with replaceStudentIds=true      |
 |                               | ✅ Missing names are replaced with '-' only with clearMissingNames=true      |
-|                               | ✅ AM sending conflictAction=overwrite → 403, nothing imported               |
+|                               | ✅ SM sending conflictAction=overwrite → 403, nothing imported               |
 |                               | ✅ Cannot overwrite admin account                                            |
-|                               | ✅ Assignment manager can import users                                       |
+|                               | ✅ Subject manager can import users                                          |
 |                               | ✅ Empty users array → 400                                                   |
 |                               | ✅ Regular user → 403                                                        |
 
 ---
 
-### `groups.test.js` — 56 tests
+### `groups.test.js` — 57 tests
 
 | Endpoint                     | Scenario                                                       |
 | ---------------------------- | -------------------------------------------------------------- |
 | `GET /api/groups/:id`        | ✅ Subject member gets the group with its member list          |
-|                              | ✅ Admin and managing AM can view                              |
-|                              | ✅ Non-member and non-managing AM → 403                        |
+|                              | ✅ Admin and managing SM can view                              |
+|                              | ✅ Non-member and non-managing SM → 403                        |
 |                              | ✅ Non-existent → 404                                          |
 |                              | ✅ Invalid UUID → 400                                          |
 | `POST /api/groups`           | ✅ Admin creates a group, with maxMembers and disabled state   |
-|                              | ✅ Managing AM creates a group; other AM → 403                 |
+|                              | ✅ Managing SM creates a group; other SM → 403                 |
 |                              | ✅ Regular user → 403                                          |
 |                              | ✅ Duplicate name in the assignment → 409                      |
 |                              | ✅ Same name in another assignment is allowed                  |
 |                              | ✅ Missing name or assignmentId → 400                          |
 |                              | ✅ Unknown assignment → 404                                    |
-| `POST /api/groups/bulk`      | ✅ Admin and managing AM bulk create; other AM → 403           |
+| `POST /api/groups/bulk`      | ✅ Admin and managing SM bulk create; other SM → 403           |
 |                              | ✅ Empty array → 400                                           |
 |                              | ✅ Duplicate names within batch → 400                          |
 |                              | ✅ Name conflicts with existing group → 409                    |
 |                              | ✅ Regular user → 403                                          |
 | `PUT /api/groups/:id`        | ✅ Admin updates name and enabled state                        |
-|                              | ✅ Managing AM can update; other AM → 403                      |
+|                              | ✅ Managing SM can update; other SM → 403                      |
 |                              | ✅ Rename to an existing name → 409                            |
 |                              | ✅ maxMembers below current count → 400; equal is allowed      |
 |                              | ✅ Non-existent → 404                                          |
 | `DELETE /api/groups/:id`     | ✅ Admin deletes; memberships cascade, users survive           |
-|                              | ✅ Managing AM can delete; other AM → 403                      |
+|                              | ✅ Managing SM can delete; other SM → 403                      |
 |                              | ✅ Non-existent → 404                                          |
 |                              | ✅ Regular user → 403                                          |
-| `DELETE /api/groups/bulk`    | ✅ Admin and managing AM bulk delete                           |
-|                              | ✅ AM list with a group of an unmanaged assignment → 403       |
+| `DELETE /api/groups/bulk`    | ✅ Admin and managing SM bulk delete                           |
+|                              | ✅ SM list with a group of an unmanaged subject → 403          |
 |                              | ✅ Empty ids or invalid UUIDs → 400                            |
 |                              | ✅ Regular user → 403                                          |
 | `POST /api/groups/:id/join`  | ✅ Subject member joins an enabled group                       |
@@ -211,7 +211,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                              | ✅ Group at capacity → 409                                     |
 |                              | ✅ Non-existent group → 404                                    |
 |                              | ✅ No token → 401; invalid UUID → 400                          |
-|                              | ✅ Locked assignment blocks users and AMs of other assignments |
+|                              | ✅ Locked assignment blocks users and SMs of other assignments |
 | `POST /api/groups/:id/leave` | ✅ User leaves group                                           |
 |                              | ✅ Not a member of this group → 400                            |
 |                              | ✅ Account disabled after login → 401                          |
@@ -222,7 +222,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ---
 
-### `migrations.test.js` — 8 tests
+### `migrations.test.js` — 12 tests
 
 Upgrades a real pre-hierarchy database rather than building the current schema. The rest of the suite starts from
 `createSQL`, so it cannot catch a migration that only breaks when older objects are already present — which is how two
@@ -231,13 +231,14 @@ upgrade outages shipped (a UUID foreign key to a still-INTEGER `users.id`, and a
 
 | Scenario                         | Coverage                                                        |
 | -------------------------------- | --------------------------------------------------------------- |
-| Pre-UUID legacy upgrade          | ✅ Applies `createSQL` + 001–018 without failing                |
+| Pre-UUID legacy upgrade          | ✅ Applies `createSQL` + 001–019 without failing                |
 | Id conversion                    | ✅ `users.id` becomes UUID and every account survives           |
-| Role rename                      | ✅ `team_manager` → `assignment_manager`, no duplicate role     |
+| Role rename                      | ✅ `team_manager` → `subject_manager`, no duplicate role        |
 | Hierarchy creation               | ✅ All five hierarchy tables exist; `users.group_id` is gone    |
 | Convergence with a fresh install | ✅ Identical columns, widths, defaults, constraints and indexes |
 | Shipped column widths            | ✅ `username`/`email`/`student_id` keep their real widths       |
 | Link expiry conversion           | ✅ Migration 018 reads zoneless expiry values as UTC            |
+| Managers move to subjects        | ✅ Migration 019 gives each manager the subjects they worked in |
 | Idempotency                      | ✅ Re-applying `createSQL` changes nothing                      |
 
 ---
@@ -249,8 +250,8 @@ upgrade outages shipped (a UUID foreign key to a still-INTEGER `users.id`, and a
 | Endpoint                             | Coverage                                       |
 | ------------------------------------ | ---------------------------------------------- |
 | `PUT /api/assignments/:id/join-lock` | ✅ Admin locks and unlocks one assignment      |
-|                                      | ✅ Managing AM can lock their own assignment   |
-|                                      | ✅ AM managing nothing is refused → 403        |
+|                                      | ✅ SM can lock assignments of their subject    |
+|                                      | ✅ SM managing nothing is refused → 403        |
 |                                      | ✅ Regular user is refused → 403               |
 |                                      | ✅ Locking one assignment leaves siblings open |
 |                                      | ✅ Rejects non-boolean joinLocked and bad UUID |

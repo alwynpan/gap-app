@@ -5,16 +5,16 @@ import { API_BASE } from '../config.js';
 import Modal from './Modal.jsx';
 
 /**
- * Modal for choosing who manages an assignment (admin only).
- * Lists every assignment manager account, with the current managers ticked.
+ * Modal for choosing who manages a subject (admin only).
+ * Lists every subject manager account, with the current managers ticked.
  * The API replaces the whole list, so saving stays disabled until it has loaded.
  *
  * @param {object} props
- * @param {{id: string, name: string}} props.assignment
+ * @param {{id: string, name: string}} props.subject
  * @param {() => void} props.onClose Called when the dialog is dismissed without saving.
  * @param {() => void} props.onSaved Called after the new list is stored.
  */
-function AssignmentManagersModal({ assignment, onClose, onSaved }) {
+function SubjectManagersModal({ subject, onClose, onSaved }) {
   const [candidates, setCandidates] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [error, setError] = useState('');
@@ -23,8 +23,8 @@ function AssignmentManagersModal({ assignment, onClose, onSaved }) {
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      api.get(`${API_BASE}/assignments/${assignment.id}/managers`),
-      api.get(`${API_BASE}/users`, { params: { role: 'assignment_manager' } }),
+      api.get(`${API_BASE}/subjects/${subject.id}/managers`),
+      api.get(`${API_BASE}/users`, { params: { role: 'subject_manager' } }),
     ])
       .then(([managersRes, usersRes]) => {
         if (cancelled) {
@@ -35,13 +35,13 @@ function AssignmentManagersModal({ assignment, onClose, onSaved }) {
       })
       .catch(() => {
         if (!cancelled) {
-          setError('Failed to load assignment managers');
+          setError('Failed to load subject managers');
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [assignment.id]);
+  }, [subject.id]);
 
   const toggle = (id) => {
     setSelectedIds((prev) => {
@@ -60,10 +60,10 @@ function AssignmentManagersModal({ assignment, onClose, onSaved }) {
     setError('');
     setSaving(true);
     try {
-      await api.put(`${API_BASE}/assignments/${assignment.id}/managers`, { userIds });
+      await api.put(`${API_BASE}/subjects/${subject.id}/managers`, { userIds });
       onSaved();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to update assignment managers');
+      setError(err.response?.data?.error || 'Failed to update subject managers');
       setSaving(false);
     }
   };
@@ -76,9 +76,9 @@ function AssignmentManagersModal({ assignment, onClose, onSaved }) {
   };
 
   return (
-    <Modal title={`Managers — ${assignment.name}`} onClose={handleClose}>
+    <Modal title={`Managers — ${subject.name}`} onClose={handleClose}>
       <p className="mb-4 text-sm text-gray-600">
-        Managers run the groups in this assignment and look after the members of its subject.
+        Managers look after the members of this subject and the groups in all its assignments.
       </p>
       {error && (
         <div role="alert" className="mb-3 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-md text-sm">
@@ -88,7 +88,7 @@ function AssignmentManagersModal({ assignment, onClose, onSaved }) {
       {!candidates && !error && <p className="mb-3 text-sm text-gray-500">Loading...</p>}
       {candidates?.length === 0 && (
         <p className="mb-3 text-sm text-gray-600">
-          There are no assignment manager accounts yet. Create one, or change a user&apos;s role, on the{' '}
+          There are no subject manager accounts yet. Create one, or change a user&apos;s role, on the{' '}
           <Link to="/users" className="text-primary-600 hover:text-primary-700 font-medium">
             Users page
           </Link>
@@ -116,7 +116,7 @@ function AssignmentManagersModal({ assignment, onClose, onSaved }) {
       )}
       {candidates?.length > 0 && userIds.length === 0 && (
         <div className="mb-3 bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded-md text-sm">
-          No manager is selected. Only admins will be able to manage this assignment.
+          No manager is selected. Only admins will be able to manage this subject.
         </div>
       )}
       <div className="flex justify-end space-x-3">
@@ -141,4 +141,4 @@ function AssignmentManagersModal({ assignment, onClose, onSaved }) {
   );
 }
 
-export default AssignmentManagersModal;
+export default SubjectManagersModal;

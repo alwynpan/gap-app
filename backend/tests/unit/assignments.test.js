@@ -21,6 +21,8 @@ const UserGroup = require('../../src/models/UserGroup');
 const User = require('../../src/models/User');
 
 const SUBJECT_ID = '30000000-0000-4000-8000-000000000001';
+const MEMBER_SUBJECT_ID = '30000000-0000-4000-8000-000000000002';
+const OTHER_SUBJECT_ID = '30000000-0000-4000-8000-000000000003';
 const ASSIGNMENT_ID = '40000000-0000-4000-8000-000000000001';
 const ASSIGNMENT_ID_2 = '40000000-0000-4000-8000-000000000002';
 const GROUP_ID = '10000000-0000-4000-8000-000000000001';
@@ -40,8 +42,8 @@ describe('Assignments Routes', () => {
     delete: jest.fn(),
     checkRole: jest.fn().mockResolvedValue(options.checkRoleResult ?? true),
     requireAdmin: jest.fn().mockResolvedValue(options.requireAdminResult ?? true),
-    requireAssignmentManager: jest.fn().mockResolvedValue(options.requireAssignmentManagerResult ?? true),
-    assertManagesAssignment: jest.fn().mockResolvedValue(options.assertManagesResult ?? true),
+    requireSubjectManager: jest.fn().mockResolvedValue(options.requireSubjectManagerResult ?? true),
+    assertManagesSubject: jest.fn().mockResolvedValue(options.assertManagesResult ?? true),
   });
 
   const captureHandlers = (mockFastify) => {
@@ -105,23 +107,23 @@ describe('Assignments Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ assignments: rows });
     });
 
-    it('filters assignments for assignment_manager to managed union own-subject assignments', async () => {
+    it('shows a subject_manager every assignment of the subjects they manage or belong to', async () => {
       const { handlers, mockReply } = setup();
       const rows = [
         { id: ASSIGNMENT_ID, name: 'Managed', subject_id: SUBJECT_ID },
-        { id: ASSIGNMENT_ID_2, name: 'OwnSubject', subject_id: SUBJECT_ID },
-        { id: '40000000-0000-4000-8000-000000000003', name: 'Other', subject_id: SUBJECT_ID },
+        { id: ASSIGNMENT_ID_2, name: 'OwnSubject', subject_id: MEMBER_SUBJECT_ID },
+        { id: '40000000-0000-4000-8000-000000000003', name: 'Other', subject_id: OTHER_SUBJECT_ID },
       ];
       Assignment.findAll.mockResolvedValue(rows);
-      Assignment.findManagedBy.mockResolvedValue([{ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID }]);
-      Assignment.findForUser.mockResolvedValue([{ id: ASSIGNMENT_ID_2, subject_id: SUBJECT_ID }]);
-      await handlers['/assignments_get']({ user: { id: USER_ID, role: 'assignment_manager' }, query: {} }, mockReply);
-      expect(Assignment.findManagedBy).toHaveBeenCalledWith(USER_ID);
-      expect(Assignment.findForUser).toHaveBeenCalledWith(USER_ID);
+      Subject.findManagedBy.mockResolvedValue([{ id: SUBJECT_ID, name: 'S1' }]);
+      Subject.findForUser.mockResolvedValue([{ id: MEMBER_SUBJECT_ID, name: 'S2' }]);
+      await handlers['/assignments_get']({ user: { id: USER_ID, role: 'subject_manager' }, query: {} }, mockReply);
+      expect(Subject.findManagedBy).toHaveBeenCalledWith(USER_ID);
+      expect(Subject.findForUser).toHaveBeenCalledWith(USER_ID);
       expect(mockReply.send).toHaveBeenCalledWith({
         assignments: [
           { id: ASSIGNMENT_ID, name: 'Managed', subject_id: SUBJECT_ID },
-          { id: ASSIGNMENT_ID_2, name: 'OwnSubject', subject_id: SUBJECT_ID },
+          { id: ASSIGNMENT_ID_2, name: 'OwnSubject', subject_id: MEMBER_SUBJECT_ID },
         ],
       });
     });
@@ -135,7 +137,7 @@ describe('Assignments Routes', () => {
       Assignment.findAll.mockResolvedValue(rows);
       Assignment.findForUser.mockResolvedValue([{ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID }]);
       await handlers['/assignments_get']({ user: { id: USER_ID, role: 'user' }, query: {} }, mockReply);
-      expect(Assignment.findManagedBy).not.toHaveBeenCalled();
+      expect(Subject.findManagedBy).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({
         assignments: [{ id: ASSIGNMENT_ID, name: 'Mine', subject_id: SUBJECT_ID }],
       });
@@ -191,16 +193,16 @@ describe('Assignments Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(403);
     });
 
-    it('returns 403 for assignment_manager who neither is member nor manages', async () => {
+    it('returns 403 for subject_manager who neither is member nor manages', async () => {
       const { handlers, mockReply } = setup();
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID });
       Subject.isMember.mockResolvedValue(false);
-      Assignment.isManager.mockResolvedValue(false);
+      Subject.isManager.mockResolvedValue(false);
       await handlers['/assignments/:id_get'](
-        { user: { id: USER_ID, role: 'assignment_manager' }, params: { id: ASSIGNMENT_ID } },
+        { user: { id: USER_ID, role: 'subject_manager' }, params: { id: ASSIGNMENT_ID } },
         mockReply
       );
-      expect(Assignment.isManager).toHaveBeenCalledWith(USER_ID, ASSIGNMENT_ID);
+      expect(Subject.isManager).toHaveBeenCalledWith(SUBJECT_ID, USER_ID);
       expect(mockReply.code).toHaveBeenCalledWith(403);
     });
 
@@ -216,14 +218,14 @@ describe('Assignments Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ assignment });
     });
 
-    it('allows managing assignment_manager who is not a member', async () => {
+    it('allows managing subject_manager who is not a member', async () => {
       const { handlers, mockReply } = setup();
       const assignment = { id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'A1' };
       Assignment.findById.mockResolvedValue(assignment);
       Subject.isMember.mockResolvedValue(false);
-      Assignment.isManager.mockResolvedValue(true);
+      Subject.isManager.mockResolvedValue(true);
       await handlers['/assignments/:id_get'](
-        { user: { id: USER_ID, role: 'assignment_manager' }, params: { id: ASSIGNMENT_ID } },
+        { user: { id: USER_ID, role: 'subject_manager' }, params: { id: ASSIGNMENT_ID } },
         mockReply
       );
       expect(mockReply.send).toHaveBeenCalledWith({ assignment });
@@ -263,7 +265,7 @@ describe('Assignments Routes', () => {
 
     it('returns reply when requireAdmin fails in preHandler', async () => {
       const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
-      const request = { user: { id: USER_ID, role: 'assignment_manager' } };
+      const request = { user: { id: USER_ID, role: 'subject_manager' } };
       const result = await handlers['/assignments_post_pre'](request, mockReply);
       expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
@@ -401,7 +403,7 @@ describe('Assignments Routes', () => {
 
     it('returns reply when requireAdmin fails in preHandler', async () => {
       const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
-      const request = { user: { id: USER_ID, role: 'assignment_manager' } };
+      const request = { user: { id: USER_ID, role: 'subject_manager' } };
       const result = await handlers['/assignments/:id_delete_pre'](request, mockReply);
       expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
@@ -519,175 +521,6 @@ describe('Assignments Routes', () => {
     });
   });
 
-  describe('GET /assignments/:id/managers', () => {
-    it('rejects unauthenticated request in preHandler', async () => {
-      const { handlers, mockReply } = setup();
-      await handlers['/assignments/:id/managers_get_pre']({ user: null }, mockReply);
-      expect(mockReply.code).toHaveBeenCalledWith(401);
-    });
-
-    it('returns reply when requireAdmin fails in preHandler', async () => {
-      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
-      const request = { user: { id: USER_ID, role: 'assignment_manager' } };
-      const result = await handlers['/assignments/:id/managers_get_pre'](request, mockReply);
-      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
-      expect(result).toBe(mockReply);
-    });
-
-    it('returns 400 for invalid UUID', async () => {
-      const { handlers, mockReply } = setup();
-      await handlers['/assignments/:id/managers_get']({ params: { id: 'bad' } }, mockReply);
-      expect(mockReply.code).toHaveBeenCalledWith(400);
-    });
-
-    it('returns 404 when assignment not found', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.findById.mockResolvedValue(null);
-      await handlers['/assignments/:id/managers_get']({ params: { id: ASSIGNMENT_ID } }, mockReply);
-      expect(mockReply.code).toHaveBeenCalledWith(404);
-    });
-
-    it('returns managers successfully', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
-      const managers = [{ id: USER_ID, username: 'am1' }];
-      Assignment.getManagers.mockResolvedValue(managers);
-      await handlers['/assignments/:id/managers_get']({ params: { id: ASSIGNMENT_ID } }, mockReply);
-      expect(Assignment.getManagers).toHaveBeenCalledWith(ASSIGNMENT_ID);
-      expect(mockReply.send).toHaveBeenCalledWith({ managers });
-    });
-
-    it('handles error when fetching managers', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.findById.mockRejectedValue(new Error('Database error'));
-      const { logger: mockLogger } = require('../../src/utils/logger');
-      await handlers['/assignments/:id/managers_get']({ params: { id: ASSIGNMENT_ID } }, mockReply);
-      expect(mockLogger.error).toHaveBeenCalled();
-      expect(mockReply.code).toHaveBeenCalledWith(500);
-    });
-  });
-
-  describe('PUT /assignments/:id/managers', () => {
-    it('rejects unauthenticated request in preHandler', async () => {
-      const { handlers, mockReply } = setup();
-      await handlers['/assignments/:id/managers_put_pre']({ user: null }, mockReply);
-      expect(mockReply.code).toHaveBeenCalledWith(401);
-    });
-
-    it('returns reply when requireAdmin fails in preHandler', async () => {
-      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
-      const request = { user: { id: USER_ID, role: 'assignment_manager' } };
-      const result = await handlers['/assignments/:id/managers_put_pre'](request, mockReply);
-      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
-      expect(result).toBe(mockReply);
-    });
-
-    it('returns 400 for invalid UUID', async () => {
-      const { handlers, mockReply } = setup();
-      await handlers['/assignments/:id/managers_put']({ params: { id: 'bad' }, body: { userIds: [] } }, mockReply);
-      expect(mockReply.code).toHaveBeenCalledWith(400);
-      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid assignment ID' });
-    });
-
-    it('rejects invalid body', async () => {
-      const { handlers, mockReply } = setup();
-      await handlers['/assignments/:id/managers_put'](
-        { params: { id: ASSIGNMENT_ID }, body: { userIds: 'not-an-array' } },
-        mockReply
-      );
-      expect(mockReply.code).toHaveBeenCalledWith(400);
-      expect(Assignment.setManagers).not.toHaveBeenCalled();
-    });
-
-    it('returns 404 when assignment not found', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.findById.mockResolvedValue(null);
-      await handlers['/assignments/:id/managers_put'](
-        { params: { id: ASSIGNMENT_ID }, body: { userIds: [USER_ID] } },
-        mockReply
-      );
-      expect(mockReply.code).toHaveBeenCalledWith(404);
-    });
-
-    it('returns 400 when one or more users do not exist', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
-      User.findByIds.mockResolvedValue([]);
-      await handlers['/assignments/:id/managers_put'](
-        { params: { id: ASSIGNMENT_ID }, body: { userIds: [USER_ID] } },
-        mockReply
-      );
-      expect(mockReply.code).toHaveBeenCalledWith(400);
-      expect(mockReply.send).toHaveBeenCalledWith({ error: 'One or more users do not exist' });
-      expect(Assignment.setManagers).not.toHaveBeenCalled();
-    });
-
-    it('returns 400 when a user does not have the assignment_manager role', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
-      User.findByIds.mockResolvedValue([
-        { id: USER_ID, role_name: 'assignment_manager' },
-        { id: USER_ID_2, role_name: 'user' },
-      ]);
-      await handlers['/assignments/:id/managers_put'](
-        { params: { id: ASSIGNMENT_ID }, body: { userIds: [USER_ID, USER_ID_2] } },
-        mockReply
-      );
-      expect(mockReply.code).toHaveBeenCalledWith(400);
-      expect(mockReply.send).toHaveBeenCalledWith({ error: 'All managers must have the assignment_manager role' });
-      expect(Assignment.setManagers).not.toHaveBeenCalled();
-    });
-
-    it('sets managers successfully', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
-      User.findByIds.mockResolvedValue([{ id: USER_ID, role_name: 'assignment_manager' }]);
-      Assignment.setManagers.mockResolvedValue();
-      const managers = [{ id: USER_ID, username: 'am1' }];
-      Assignment.getManagers.mockResolvedValue(managers);
-      await handlers['/assignments/:id/managers_put'](
-        { params: { id: ASSIGNMENT_ID }, body: { userIds: [USER_ID] } },
-        mockReply
-      );
-      expect(Assignment.setManagers).toHaveBeenCalledWith(ASSIGNMENT_ID, [USER_ID]);
-      expect(mockReply.send).toHaveBeenCalledWith({
-        message: 'Assignment managers updated successfully',
-        managers,
-      });
-    });
-
-    it('clears managers with an empty userIds array without user lookup', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
-      Assignment.setManagers.mockResolvedValue();
-      Assignment.getManagers.mockResolvedValue([]);
-      await handlers['/assignments/:id/managers_put'](
-        { params: { id: ASSIGNMENT_ID }, body: { userIds: [] } },
-        mockReply
-      );
-      expect(User.findByIds).not.toHaveBeenCalled();
-      expect(Assignment.setManagers).toHaveBeenCalledWith(ASSIGNMENT_ID, []);
-      expect(mockReply.send).toHaveBeenCalledWith({
-        message: 'Assignment managers updated successfully',
-        managers: [],
-      });
-    });
-
-    it('handles error when setting managers', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
-      User.findByIds.mockResolvedValue([{ id: USER_ID, role_name: 'assignment_manager' }]);
-      Assignment.setManagers.mockRejectedValue(new Error('Database error'));
-      const { logger: mockLogger } = require('../../src/utils/logger');
-      await handlers['/assignments/:id/managers_put'](
-        { params: { id: ASSIGNMENT_ID }, body: { userIds: [USER_ID] } },
-        mockReply
-      );
-      expect(mockLogger.error).toHaveBeenCalled();
-      expect(mockReply.code).toHaveBeenCalledWith(500);
-    });
-  });
-
   describe('GET /assignments/:id/export-mappings', () => {
     it('rejects unauthenticated request', async () => {
       const { handlers, mockReply } = setup();
@@ -714,12 +547,12 @@ describe('Assignments Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(404);
     });
 
-    it('returns reply when assertManagesAssignment fails', async () => {
+    it('returns reply when assertManagesSubject fails', async () => {
       const { mockFastify, handlers, mockReply } = setup({ assertManagesResult: false });
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
-      const request = { user: { id: USER_ID, role: 'assignment_manager' }, params: { id: ASSIGNMENT_ID } };
+      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID });
+      const request = { user: { id: USER_ID, role: 'subject_manager' }, params: { id: ASSIGNMENT_ID } };
       const result = await handlers['/assignments/:id/export-mappings_get'](request, mockReply);
-      expect(mockFastify.assertManagesAssignment).toHaveBeenCalledWith(request, mockReply, ASSIGNMENT_ID);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, mockReply, SUBJECT_ID);
       expect(result).toBe(mockReply);
       expect(UserGroup.getExportMappings).not.toHaveBeenCalled();
     });
@@ -791,16 +624,16 @@ describe('Assignments Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(404);
     });
 
-    it('returns reply when assertManagesAssignment fails', async () => {
+    it('returns reply when assertManagesSubject fails', async () => {
       const { mockFastify, handlers, mockReply } = setup({ assertManagesResult: false });
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
+      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID });
       const request = {
-        user: { id: USER_ID, role: 'assignment_manager' },
+        user: { id: USER_ID, role: 'subject_manager' },
         params: { id: ASSIGNMENT_ID },
         body: { rows: [{ email: 'a@test.com', groupName: 'G1' }] },
       };
       const result = await handlers['/assignments/:id/import-mappings_post'](request, mockReply);
-      expect(mockFastify.assertManagesAssignment).toHaveBeenCalledWith(request, mockReply, ASSIGNMENT_ID);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, mockReply, SUBJECT_ID);
       expect(result).toBe(mockReply);
     });
 
@@ -869,7 +702,7 @@ describe('Assignments Routes', () => {
       expect(UserGroup.assignUserToGroup).not.toHaveBeenCalled();
     });
 
-    it('skips admin and assignment_manager target users', async () => {
+    it('skips admin and subject_manager target users', async () => {
       const { handlers, mockReply } = setup();
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
       User.findByEmails.mockResolvedValue([{ id: USER_ID, email: 'admin@test.com', role_name: 'admin' }]);
@@ -885,7 +718,7 @@ describe('Assignments Routes', () => {
           {
             email: 'admin@test.com',
             groupName: 'G1',
-            reason: 'Admins and Assignment Managers cannot be assigned to a group',
+            reason: 'Admins and Subject Managers cannot be assigned to a group',
           },
         ],
         errors: [],

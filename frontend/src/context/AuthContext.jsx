@@ -186,11 +186,11 @@ export function AuthProvider({ children }) {
     logout,
     refreshUser,
     isAdmin: user?.role === 'admin',
-    isAssignmentManager: user?.role === 'assignment_manager' || user?.role === 'admin',
+    isSubjectManager: user?.role === 'subject_manager' || user?.role === 'admin',
     registrationEnabled,
     registrationConfigLoading,
     memberships: user?.memberships ?? [],
-    managedAssignmentIds: (user?.managedAssignments ?? []).map((a) => a.id),
+    managedSubjectIds: (user?.managedSubjects ?? []).map((s) => s.id),
     currentSubjectId,
     setCurrentSubject,
   };

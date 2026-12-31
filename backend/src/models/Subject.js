@@ -1,6 +1,26 @@
 const pool = require('../db/pool');
 const Role = require('./Role');
 
+/**
+ * Lock the users and check that each one is a subject manager. Call it before
+ * touching the manager rows, which is the order a user deletion takes.
+ */
+async function lockSubjectManagers(client, userIds) {
+  // FOR SHARE also holds off a role change; the role needs its own statement
+  // to see one that committed during the wait.
+  await client.query('SELECT 1 FROM users WHERE id = ANY($1) ORDER BY id FOR SHARE', [userIds]);
+  const { rows: users } = await client.query(
+    'SELECT r.name AS role_name FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = ANY($1)',
+    [userIds]
+  );
+  if (users.length !== userIds.length) {
+    throw Object.assign(new Error('One or more users do not exist'), { statusCode: 400 });
+  }
+  if (users.some((u) => u.role_name !== 'subject_manager')) {
+    throw Object.assign(new Error('All managers must have the subject manager role'), { statusCode: 400 });
+  }
+}
+
 // member_count counts active participants only, matching isMember's rule that a
 // suspended membership is not a membership; roster_count includes suspended rows.
 class Subject {
@@ -239,7 +259,7 @@ class Subject {
    * removes the user's group memberships within the subject's assignments,
    * in a single transaction (mirrors removeUser).
    *
-   * @param {{regularUsersOnly?: boolean}} [options] true for assignment managers,
+   * @param {{regularUsersOnly?: boolean}} [options] true for subject managers,
    *   who may not suspend or re-enable staff.
    * @returns {Promise<boolean>} true if a membership row was updated.
    * @throws {Error} statusCode 403 when regularUsersOnly is set and the target is staff.
@@ -297,6 +317,134 @@ class Subject {
       [subjectId, userId]
     );
     return result.rows.length > 0;
+  }
+
+  /** Subjects the user manages. */
+  static async findManagedBy(userId) {
+    const result = await pool.query(
+      `SELECT s.id, s.name
+       FROM subjects s
+       JOIN subject_managers sm ON sm.subject_id = s.id
+       WHERE sm.user_id = $1
+       ORDER BY s.name`,
+      [userId]
+    );
+    return result.rows;
+  }
+
+  static async isManager(subjectId, userId) {
+    const result = await pool.query('SELECT 1 FROM subject_managers WHERE subject_id = $1 AND user_id = $2', [
+      subjectId,
+      userId,
+    ]);
+    return result.rows.length > 0;
+  }
+
+  static async getManagers(subjectId) {
+    const result = await pool.query(
+      `SELECT u.id, u.username, u.email, u.first_name, u.last_name, u.enabled, u.status
+       FROM users u
+       JOIN subject_managers sm ON sm.user_id = u.id
+       WHERE sm.subject_id = $1
+       ORDER BY u.username`,
+      [subjectId]
+    );
+    return result.rows;
+  }
+
+  /**
+   * Replace the full manager set for a subject in a single transaction.
+   *
+   * @param {string} subjectId
+   * @param {string[]} userIds Empty array clears all managers.
+   * @throws {Error} statusCode 404 when the subject is gone, 400 when a user does
+   *   not exist or is not a subject manager.
+   */
+  static async setManagers(subjectId, userIds) {
+    const ids = [...new Set(userIds)];
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // Without this lock two replacements can both delete before either
+      // inserts, which leaves the union of both sets.
+      const subject = await client.query('SELECT 1 FROM subjects WHERE id = $1 FOR UPDATE', [subjectId]);
+      if (subject.rows.length === 0) {
+        throw Object.assign(new Error('Subject not found'), { statusCode: 404 });
+      }
+
+      await lockSubjectManagers(client, ids);
+
+      await client.query('DELETE FROM subject_managers WHERE subject_id = $1', [subjectId]);
+      if (ids.length > 0) {
+        await client.query(
+          `INSERT INTO subject_managers (subject_id, user_id)
+           SELECT $1, unnest($2::uuid[])`,
+          [subjectId, ids]
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Add one user as manager of multiple subjects; existing rows are skipped.
+   *
+   * @param {string} userId
+   * @param {string[]} subjectIds
+   * @returns {Promise<number>} Number of manager rows actually inserted.
+   * @throws {Error} statusCode 400 when the user is gone or is not a subject manager.
+   */
+  static async addManagedSubjects(userId, subjectIds) {
+    if (!subjectIds || subjectIds.length === 0) {
+      return 0;
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Same order as setManagers: subjects, users, then manager rows.
+      await client.query('SELECT 1 FROM subjects WHERE id = ANY($1) ORDER BY id FOR KEY SHARE', [subjectIds]);
+      await lockSubjectManagers(client, [userId]);
+      const result = await client.query(
+        `INSERT INTO subject_managers (user_id, subject_id)
+         SELECT $1, id FROM unnest($2::uuid[]) AS id ORDER BY id
+         ON CONFLICT (user_id, subject_id) DO NOTHING`,
+        [userId, subjectIds]
+      );
+      await client.query('COMMIT');
+      return result.rowCount;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * The subset of userIds enrolled in a subject this manager manages. Suspended
+   * memberships still count, so staff can administer members they have suspended.
+   *
+   * @returns {Promise<Set<string>>}
+   */
+  static async filterUsersManagedBy(managerId, userIds) {
+    if (!userIds || userIds.length === 0) {
+      return new Set();
+    }
+    const result = await pool.query(
+      `SELECT DISTINCT us.user_id
+       FROM subject_managers sm
+       JOIN user_subjects us ON us.subject_id = sm.subject_id
+       WHERE sm.user_id = $1 AND us.user_id = ANY($2)`,
+      [managerId, userIds]
+    );
+    return new Set(result.rows.map((r) => r.user_id));
   }
 }
 

@@ -16,12 +16,12 @@ const SUSPEND_WARNING =
   'Suspending removes their group memberships in this subject. Re-enabling will NOT restore groups.';
 
 /**
- * Per-subject suspension: an assignment manager suspends a student from a
+ * Per-subject suspension: a subject manager suspends a student from a
  * managed subject, which deletes the student's group memberships in that
  * subject only; re-enabling restores subject access but not groups.
  */
 test.describe('Subject member suspension', () => {
-  let s1; // { subject, assignment, groups } — managed by the AM
+  let s1; // { subject, assignment, groups } — managed by the SM
   let s2; // second enrolment, untouched by suspension
   let student;
 
@@ -43,14 +43,14 @@ test.describe('Subject member suspension', () => {
     await assignUserToGroup('suspstudent', s1.groups[0].id);
     await assignUserToGroup('suspstudent', s2.groups[0].id);
 
-    const am = await createUser({ username: 'suspam', email: 'suspam@test.com', role: 'assignment_manager' });
-    await assignManager(am.id, s1.assignment.id);
+    const am = await createUser({ username: 'suspam', email: 'suspam@test.com', role: 'subject_manager' });
+    await assignManager(am.id, s1.subject.id);
   });
 
-  test('AM suspends and re-enables a student; groups are removed in that subject only', async ({ page }) => {
+  test('SM suspends and re-enables a student; groups are removed in that subject only', async ({ page }) => {
     test.setTimeout(120000);
 
-    // ── 1. AM opens the managed subject and sees the Members section ──────
+    // ── 1. SM opens the managed subject and sees the Members section ──────
     await loginAs(page, 'suspam');
     await page.goto(`/subjects/${s1.subject.id}`);
     await expect(page.getByRole('heading', { name: 'Members' })).toBeVisible({ timeout: 10000 });
@@ -101,7 +101,7 @@ test.describe('Subject member suspension', () => {
     await expect(page.getByText(/your group:/i)).toBeVisible();
     await expect(page.getByText('S2 Group')).toBeVisible();
 
-    // ── 5. AM re-enables the student ───────────────────────────────────────
+    // ── 5. SM re-enables the student ───────────────────────────────────────
     await logout(page);
     await loginAs(page, 'suspam');
     await page.goto(`/subjects/${s1.subject.id}`);
@@ -127,10 +127,10 @@ test.describe('Subject member suspension', () => {
     await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible();
   });
 
-  test('AM who does not manage the subject sees no Members section', async ({ page }) => {
+  test('SM who does not manage the subject sees no Members section', async ({ page }) => {
     // Enrolled as a member of S1 but managing nothing in it — the page loads
     // (member read access) without any member-management UI.
-    const otherAm = await createUser({ username: 'otheram', email: 'otheram@test.com', role: 'assignment_manager' });
+    const otherAm = await createUser({ username: 'otheram', email: 'otheram@test.com', role: 'subject_manager' });
     await addUserToSubject(otherAm.id, s1.subject.id);
 
     await loginAs(page, 'otheram');

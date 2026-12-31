@@ -66,15 +66,6 @@ describe('CascadingAssignmentSelect', () => {
     expect(screen.getByLabelText('Group')).toBeDisabled();
   });
 
-  it('offers only the allowed assignments', async () => {
-    renderSelect({
-      value: { ...emptyValue, subjectId: subjects[0].id },
-      allowedAssignmentIds: [assignments[1].id],
-    });
-    expect(await screen.findByRole('option', { name: 'Assignment 2' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'Assignment 1' })).not.toBeInTheDocument();
-  });
-
   it('hides the group select when showGroup is false', () => {
     renderSelect({ showGroup: false });
     expect(screen.queryByLabelText('Group')).not.toBeInTheDocument();

@@ -31,22 +31,18 @@ function autoDetectColumns(headers) {
 function ImportGroupMappings() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { isAdmin, user } = useAuth();
-  const managedAssignments = user?.managedAssignments || [];
-  const allowedAssignmentIds = isAdmin ? null : managedAssignments.map((a) => a.id);
+  const { isAdmin, managedSubjectIds } = useAuth();
   const [step, setStep] = useState(1);
 
   // Target assignment (Subject → Assignment cascade), preselected from query params
   const [subjects, setSubjects] = useState([]);
   const [subjectsError, setSubjectsError] = useState('');
-  const [selection, setSelection] = useState(() => ({
-    subjectId: searchParams.get('subjectId') || '',
-    assignmentId: '',
-    groupId: '',
-  }));
-  const selectableSubjects = isAdmin
-    ? subjects
-    : subjects.filter((s) => managedAssignments.some((a) => a.subject_id === s.id));
+  const canManageSubject = (id) => isAdmin || managedSubjectIds.includes(id);
+  const [selection, setSelection] = useState(() => {
+    const linkedId = searchParams.get('subjectId') || '';
+    return { subjectId: canManageSubject(linkedId) ? linkedId : '', assignmentId: '', groupId: '' };
+  });
+  const selectableSubjects = subjects.filter((s) => canManageSubject(s.id));
 
   // Step 1 state
   const [csvHeaders, setCsvHeaders] = useState([]);
@@ -147,7 +143,7 @@ function ImportGroupMappings() {
     const requestAssignmentId = selection.assignmentId;
     setLoadingPreview(true);
     try {
-      // Assignment-scoped: an assignment manager cannot call admin-only /users.
+      // Assignment-scoped: a subject manager cannot call admin-only /users.
       const previewRes = await api.get(`${API_BASE}/assignments/${requestAssignmentId}/import-preview`);
       if (requestId !== previewRequestRef.current) {
         return;
@@ -161,7 +157,7 @@ function ImportGroupMappings() {
         const user = userEmailSet.get(email.toLowerCase());
         const userExists = user !== undefined;
         const groupExists = groupNameSet.has(groupName.toLowerCase());
-        const isPrivilegedUser = user && (user.role_name === 'admin' || user.role_name === 'assignment_manager');
+        const isPrivilegedUser = user && (user.role_name === 'admin' || user.role_name === 'subject_manager');
         const alreadyInGroup = Boolean(user && user.current_group_id);
 
         let status = 'import';
@@ -180,7 +176,7 @@ function ImportGroupMappings() {
         } else if (isPrivilegedUser) {
           status = 'skip';
           statusLabel = 'Skip';
-          skipReason = 'Admins and Assignment Managers cannot be assigned to a group';
+          skipReason = 'Admins and Subject Managers cannot be assigned to a group';
         } else if (!groupExists) {
           status = 'skip';
           statusLabel = 'Skip';
@@ -336,7 +332,6 @@ function ImportGroupMappings() {
                   onChange={setSelection}
                   showGroup={false}
                   disabled={importing}
-                  allowedAssignmentIds={allowedAssignmentIds}
                   preselectedAssignmentId={searchParams.get('assignmentId') || ''}
                 />
               </div>

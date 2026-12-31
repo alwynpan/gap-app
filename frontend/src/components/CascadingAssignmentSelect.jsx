@@ -11,7 +11,6 @@ const emptyList = { parentId: '', items: [] };
  * Cascading Subject -> Assignment -> Group selects.
  * Fetches assignments for the selected subject and groups for the selected
  * assignment, caching responses per id so re-selecting doesn't refetch.
- * `allowedAssignmentIds` limits the assignments offered; null offers all of them.
  * `preselectedAssignmentId` is selected once the first list loads, if it is offered.
  */
 function CascadingAssignmentSelect({
@@ -21,7 +20,6 @@ function CascadingAssignmentSelect({
   showGroup = true,
   disabled = false,
   labels = {},
-  allowedAssignmentIds = null,
   preselectedAssignmentId = '',
 }) {
   // Each list is stored with the parent it was loaded for, so options of a
@@ -102,9 +100,7 @@ function CascadingAssignmentSelect({
 
   const assignmentsReady = Boolean(value.subjectId) && assignmentList.parentId === value.subjectId;
   const groupsReady = Boolean(value.assignmentId) && groupList.parentId === value.assignmentId;
-  const assignments = assignmentsReady
-    ? assignmentList.items.filter((a) => !allowedAssignmentIds || allowedAssignmentIds.includes(a.id))
-    : [];
+  const assignments = assignmentsReady ? assignmentList.items : [];
   const groups = groupsReady ? groupList.items : [];
 
   // Report the preselected assignment only once it is known to be an offered

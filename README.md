@@ -10,8 +10,8 @@ Group Assignment Portal — a role-based access control system for managing stud
 - **User Management** — Create, update, enable/disable, bulk-delete, and CSV-import users into a target subject;
   per-subject membership suspension without touching the account
 - **Group Management** — Create, edit, bulk-create, enable/disable per-assignment groups with optional member caps
-- **Role-Based Access Control (RBAC)** — Three-tier role system (Admin, Assignment Manager, User) with per-assignment
-  manager scoping
+- **Role-Based Access Control (RBAC)** — Three-tier role system (Admin, Subject Manager, User) with per-subject manager
+  scoping
 - **Group Assignment** — Assign subject members to groups manually, via UI, or via per-assignment CSV import/export of
   mappings
 - **Group Join/Leave** — Users can self-join/leave one group per assignment when the join lock is off
@@ -20,8 +20,8 @@ Group Assignment Portal — a role-based access control system for managing stud
 - **Email Notifications** — Account setup and password-reset emails (optional SMTP; when disabled only the masked
   recipient is logged, since the body carries a one-time token — set `LOG_EMAIL_BODIES=true` outside production to log
   bodies too)
-- **Per-assignment join lock** — Admins, and each assignment's own manager, can freeze self-service group joining for
-  that assignment; staff can still place members while it is locked
+- **Per-assignment join lock** — Admins, and the managers of the subject, can freeze self-service group joining for that
+  assignment; staff can still place members while it is locked
 - **Docker Support** — Dev environment with Docker Compose; production deployment with Traefik + Let's Encrypt
 
 ## Architecture
@@ -39,9 +39,9 @@ and `/health` to the backend, everything else to the frontend nginx.
 
 The data model is hierarchical: **subjects** contain **assignments**, and each assignment has its own **groups**. Users
 enrol in subjects (`user_subjects`), group membership is per assignment (`user_groups`, at most one group per user per
-assignment), and assignment managers are scoped to the assignments they manage (`assignment_managers`). A user can only
-be placed in a group of a subject they are enrolled in — enforced for all callers, including admins. Admins and
-assignment managers cannot be group members.
+assignment), and subject managers are scoped to the subjects they manage (`subject_managers`). A user can only be placed
+in a group of a subject they are enrolled in — enforced for all callers, including admins. Admins and subject managers
+cannot be group members.
 
 ## Tech Stack
 
@@ -321,11 +321,11 @@ Pre-commit hooks (Husky + lint-staged) automatically apply Prettier and ESLint o
 
 ## Role System
 
-| Role                   | Capabilities                                                                                                                                                                                                                                                                     |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Admin**              | Full access: manage subjects, assignments, groups, and users; lock group joining per assignment; enrol users in subjects; suspend/re-enable subject memberships; assign users to groups; bulk operations; the global Users page is Admin-only                                    |
-| **Assignment Manager** | Scoped to managed assignments: create/edit/delete groups and assign subject members to groups; manages members (create, add by email, suspend/enable, setup emails) inside subjects where they manage an assignment, via the subject page; can suspend/enable regular users only |
-| **User**               | View own profile and enrolled subjects; self-join/leave one group per assignment (when join lock is off)                                                                                                                                                                         |
+| Role                | Capabilities                                                                                                                                                                                                                                                                       |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Admin**           | Full access: manage subjects, assignments, groups, and users; lock group joining per assignment; enrol users in subjects; suspend/re-enable subject memberships; assign users to groups; bulk operations; the global Users page is Admin-only                                      |
+| **Subject Manager** | Scoped to the subjects they manage: create/edit/delete groups and assign members to groups in every assignment of the subject; lock group joining; manage members (create, add by email, suspend/enable, setup emails) via the subject page; can suspend/enable regular users only |
+| **User**            | View own profile and enrolled subjects; self-join/leave one group per assignment (when join lock is off)                                                                                                                                                                           |
 
 ## Environment Variables Reference
 
@@ -371,7 +371,7 @@ gap-app/
 │   │   │   └── pool.js      # Shared pg pool
 │   │   ├── middleware/
 │   │   │   ├── auth.js      # JWT plugin + verifyToken decorator
-│   │   │   └── rbac.js      # checkRole, requireAdmin, requireAssignmentManager
+│   │   │   └── rbac.js      # checkRole, requireAdmin, requireSubjectManager
 │   │   ├── models/          # User, Subject, Assignment, Group, UserGroup, Role, PasswordResetToken
 │   │   ├── routes/          # auth, users, subjects, assignments, groups
 │   │   ├── services/

@@ -455,8 +455,8 @@ describe('createUserSchema', () => {
   });
 
   it('accepts optional role field', () => {
-    const data = ok(createUserSchema, { ...validBody, role: 'assignment_manager' });
-    expect(data.role).toBe('assignment_manager');
+    const data = ok(createUserSchema, { ...validBody, role: 'subject_manager' });
+    expect(data.role).toBe('subject_manager');
   });
 
   it('accepts optional groupId as valid UUID when assignmentId is provided', () => {
@@ -522,16 +522,16 @@ describe('createUserSchema', () => {
     expect(err(createUserSchema, { ...validBody, subjectIds: ['not-a-uuid'] })).toBe('Invalid ID format');
   });
 
-  it('accepts assignmentIds as an array of UUIDs', () => {
+  it('accepts managedSubjectIds as an array of UUIDs', () => {
     const data = ok(createUserSchema, {
       ...validBody,
-      assignmentIds: ['550e8400-e29b-41d4-a716-446655440000'],
+      managedSubjectIds: ['550e8400-e29b-41d4-a716-446655440000'],
     });
-    expect(data.assignmentIds).toEqual(['550e8400-e29b-41d4-a716-446655440000']);
+    expect(data.managedSubjectIds).toEqual(['550e8400-e29b-41d4-a716-446655440000']);
   });
 
-  it('rejects assignmentIds containing a non-UUID entry', () => {
-    expect(err(createUserSchema, { ...validBody, assignmentIds: ['nope'] })).toBe('Invalid ID format');
+  it('rejects managedSubjectIds containing a non-UUID entry', () => {
+    expect(err(createUserSchema, { ...validBody, managedSubjectIds: ['nope'] })).toBe('Invalid ID format');
   });
 
   it('accepts optional studentId', () => {
@@ -692,7 +692,7 @@ describe('updateUserSchema', () => {
 
   it('accepts valid role values', () => {
     expect(ok(updateUserSchema, { role: 'admin' }).role).toBe('admin');
-    expect(ok(updateUserSchema, { role: 'assignment_manager' }).role).toBe('assignment_manager');
+    expect(ok(updateUserSchema, { role: 'subject_manager' }).role).toBe('subject_manager');
     expect(ok(updateUserSchema, { role: 'user' }).role).toBe('user');
   });
 

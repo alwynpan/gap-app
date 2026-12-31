@@ -443,7 +443,7 @@ export default function ImportUsers() {
     }
     const byUsername = row.username && existingByUsername.get(row.username.toLowerCase());
     if (byUsername) {
-      if (byUsername.role_name === 'admin' || byUsername.role_name === 'assignment_manager') {
+      if (byUsername.role_name === 'admin' || byUsername.role_name === 'subject_manager') {
         return 'protected';
       }
       if (conflictAction === 'skip') {

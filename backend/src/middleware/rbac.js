@@ -1,5 +1,5 @@
 const fp = require('fastify-plugin');
-const Assignment = require('../models/Assignment');
+const Subject = require('../models/Subject');
 
 async function rbacPlugin(fastify, _options) {
   // Decorate fastify with RBAC helpers
@@ -24,14 +24,14 @@ async function rbacPlugin(fastify, _options) {
     return fastify.checkRole(request, reply, ['admin']);
   });
 
-  // Helper to check if user is assignment_manager or admin
-  fastify.decorate('requireAssignmentManager', async (request, reply) => {
-    return fastify.checkRole(request, reply, ['assignment_manager', 'admin']);
+  // Helper to check if user is subject_manager or admin
+  fastify.decorate('requireSubjectManager', async (request, reply) => {
+    return fastify.checkRole(request, reply, ['subject_manager', 'admin']);
   });
 
-  // Scoped check: admin always passes; an assignment_manager passes only for
-  // assignments they manage (assignment_managers table). Everyone else is 403.
-  fastify.decorate('assertManagesAssignment', async (request, reply, assignmentId) => {
+  // Scoped check: admin always passes; a subject_manager passes only for
+  // subjects they manage (subject_managers table). Everyone else is 403.
+  fastify.decorate('assertManagesSubject', async (request, reply, subjectId) => {
     if (!request.user) {
       reply.code(401).send({ error: 'Unauthorized' });
       return false;
@@ -41,11 +41,11 @@ async function rbacPlugin(fastify, _options) {
       return true;
     }
 
-    if (request.user.role === 'assignment_manager' && (await Assignment.isManager(request.user.id, assignmentId))) {
+    if (request.user.role === 'subject_manager' && (await Subject.isManager(subjectId, request.user.id))) {
       return true;
     }
 
-    reply.code(403).send({ error: 'Forbidden: You do not manage this assignment' });
+    reply.code(403).send({ error: 'Forbidden: You do not manage this subject' });
     return false;
   });
 }

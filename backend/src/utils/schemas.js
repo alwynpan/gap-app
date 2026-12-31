@@ -95,7 +95,7 @@ const uuidArraySchema = z.array(z.string().uuid('Invalid ID format'));
 
 // ── Endpoint schemas ─────────────────────────────────────────────────────────
 
-const ROLE_VALUES = /** @type {const} */ (['admin', 'assignment_manager', 'user']);
+const ROLE_VALUES = /** @type {const} */ (['admin', 'subject_manager', 'user']);
 
 const registerSchema = z.object({
   username: usernameSchema,
@@ -122,8 +122,8 @@ const createUserSchema = z.object({
   subjectIds: uuidArraySchema.optional(),
   assignmentId: z.string().uuid().optional().nullable(),
   groupId: z.string().uuid().optional().nullable(),
-  // role 'assignment_manager': assignments the new AM will manage.
-  assignmentIds: uuidArraySchema.optional(),
+  // role 'subject_manager': subjects the new manager will manage.
+  managedSubjectIds: uuidArraySchema.optional(),
   sendSetupEmail: z.boolean().optional(),
 });
 
@@ -218,7 +218,7 @@ const setJoinLockedSchema = z.object({
   }),
 });
 
-const setAssignmentManagersSchema = z.object({
+const setSubjectManagersSchema = z.object({
   userIds: uuidArraySchema.max(2000, 'At most 2000 users per request'),
 });
 
@@ -295,7 +295,7 @@ module.exports = {
   updateAssignmentSchema,
   addSubjectUsersSchema,
   setMemberEnabledSchema,
-  setAssignmentManagersSchema,
+  setSubjectManagersSchema,
   setJoinLockedSchema,
   updateUserGroupSchema,
   bulkCreateGroupsSchema,

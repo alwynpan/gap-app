@@ -72,12 +72,12 @@ pnpm --filter gap-frontend lint:fix     # Auto-fix frontend lint issues
   effect at once instead of at token expiry.
 - `backend/src/middleware/auth.js` — Fastify plugin: registers `@fastify/jwt`, provides `verifyToken` decorator
 - `backend/src/middleware/rbac.js` — Fastify plugin: `checkRole` checks if user's role is in the allowed list (admin
-  always passes); also provides `requireAdmin` and `requireAssignmentManager` helpers
+  always passes); also provides `requireAdmin`, `requireSubjectManager` and `assertManagesSubject` helpers
 - `backend/src/models/` — Data access layer (User, Subject, Assignment, Group, UserGroup, Role) using raw SQL via `pg`
   pool
 - `backend/src/routes/` — Route handlers registered as Fastify plugins (auth, users, subjects, assignments, groups)
 - Data hierarchy: subjects → assignments → groups. Users enrol in subjects (`user_subjects` m2m); group membership is
-  per assignment (`user_groups`, at most one group per user per assignment); AM scoping via `assignment_managers` m2m.
+  per assignment (`user_groups`, at most one group per user per assignment); manager scoping via `subject_managers` m2m.
   Group placement requires membership of the parent subject — enforced in `UserGroup.assignUserToGroup` for all callers,
   including admins.
 - `backend/src/config/` — Environment config and database pool setup
@@ -108,41 +108,41 @@ pnpm --filter gap-frontend lint:fix     # Auto-fix frontend lint issues
 
 - **Admin** — Full CRUD on subjects, assignments, groups, and users; enrols users in subjects. `GET /users` (and the
   frontend `/users` + `/users/import` routes) are admin-only.
-- **Assignment Manager** — Scoped via `assignment_managers`: create/update/delete groups and assign subject members to
-  groups only in managed assignments; manages members per subject (create, add by email, suspend/enable, setup emails)
-  only for subjects containing an assignment they manage; cannot edit another user's account
+- **Subject Manager** — Scoped via `subject_managers`: create/update/delete groups and place members in every assignment
+  of the subjects they manage; manages those subjects' members (create, add by email, suspend/enable, setup emails);
+  cannot edit another user's account. `Subject.isManager` is the only scope check; there is none per assignment.
 - **User** — View own profile/subjects; self join/leave one group per assignment within enrolled subjects (the parent
   assignment's join lock applies)
 
 Only admins may change someone else's account. One account serves all of a student's subjects, and whoever owns its
 email can reset its password, so `PUT /users/:id` and an overwrite import (`conflictAction: 'overwrite'`) return 403 to
-assignment managers; everyone can still edit their own profile, except that only admins can change an email, even their
+subject managers; everyone can still edit their own profile, except that only admins can change an email, even their
 own. An overwrite import changes student IDs only with `replaceStudentIds: true`, which also removes an ID missing from
 the file (kept so admins can purge that personal data); a missing first or last name becomes `-` only with
-`clearMissingNames: true`. `GET /users/:id` lets an assignment manager view users in their managed subjects. Bulk import
-enrols existing users with both `conflictAction` values, but when an assignment manager imports a student from outside
-their managed subjects, the row's email must match the account. `POST /subjects/:id/users` takes `userIds` (admin only)
-or one exact `email` (also for that subject's assignment managers); it gives the same 404 for an unknown email and a
-staff account. `POST /users` returns 409 with `existingStudent` when the email belongs to a student, only after the
-subject scope check, so the subject page can offer to add them. Immediate group placement on `POST /users` requires
-managing that exact assignment, not merely one in the same subject.
+`clearMissingNames: true`. `GET /users/:id` lets a subject manager view users in their managed subjects. Bulk import
+enrols existing users with both `conflictAction` values, but when a subject manager imports a student from outside their
+managed subjects, the row's email must match the account. `POST /subjects/:id/users` takes `userIds` (admin only) or one
+exact `email` (also for that subject's managers); it gives the same 404 for an unknown email and a staff account.
+`POST /users` returns 409 with `existingStudent` when the email belongs to a student, only after the subject scope
+check, so the subject page can offer to add them.
 
 Only users with the `user` role can be group members. `UserGroup.assignUserToGroup` enforces this for every caller, and
-`User.update` deletes a user's group memberships when their role changes to a staff role. Staff already in a group can
+`User.update` deletes a user's group memberships when their role changes to a staff role, and their `subject_managers`
+rows when they stop being a subject manager, so a later promotion starts without subjects. Staff already in a group can
 still leave or be removed. `PUT /users/:id/group` with `groupId: null` requires `expectedGroupId` and returns 409 if the
 user was moved, so a stale page cannot remove a newer placement.
 
 Per-subject suspension (`user_subjects.enabled`, migration 014, `PUT /subjects/:id/users/:userId`): suspending deletes
 the member's group memberships within that subject (not restored on re-enable); suspended members are hidden from their
 own session (`/auth/me`) and treated as non-members by all scope checks, but staff still see them in
-`GET /subjects/:id/users` with `membership_enabled: false`. Assignment managers may suspend or re-enable regular users
+`GET /subjects/:id/users` with `membership_enabled: false`. Subject managers may suspend or re-enable regular users
 only; admins may also do this for staff.
 
 Group joining is locked per assignment (`assignments.join_locked`, migration 017, `PUT /assignments/:id/join-lock`) —
-admin or that assignment's manager only. This replaced a global `config` row that any assignment manager could flip; the
-`config` routes and model were removed with it. The lock exemption (staff placement, removal and leaving) is
-assignment-scoped: an AM who does not manage that assignment obeys it like a student. Self-service join/leave re-reads
-the lock inside the write transaction (`enforcePolicy`), so a lock committed mid-request still applies.
+admin or a manager of its subject only. This replaced a global `config` row that any manager could flip; the `config`
+routes and model were removed with it. The lock exemption (staff placement, removal and leaving) is subject-scoped: a
+manager of another subject obeys it like a student. Self-service join/leave re-reads the lock inside the write
+transaction (`enforcePolicy`), so a lock committed mid-request still applies.
 
 `POST /subjects/:id/users` never re-enables a suspended membership — re-enabling is a deliberate action — so it returns
 a breakdown (`added` / `alreadyEnrolled` / `suspended`) and a message naming the suspended count rather than a bare
@@ -152,8 +152,11 @@ Concurrency: `UserGroup.assignUserToGroup` locks the `assignments` row (FOR SHAR
 holds off a role change; same order as a user deletion), then the `user_subjects` row, then the `groups` row, and only
 then counts members in a _separate_ statement. Counting inside the locking SELECT reads the pre-lock snapshot, so two
 concurrent joins both saw stale capacity and exceeded `max_members`. Other writers lock only part of this list, always
-in the same order: `Subject.setMemberEnabled` takes `users` (assignment-manager callers only) then `user_subjects`,
+in the same order: `Subject.setMemberEnabled` takes `users` (subject-manager callers only) then `user_subjects`,
 `Subject.removeUser` starts at `user_subjects`, and `Group.updateWithCapacityCheck` takes only `groups`.
+`Subject.setManagers` takes the `subjects` row (FOR UPDATE, so two replacements cannot merge), then `users` (FOR SHARE,
+so a chosen manager cannot lose the role meanwhile), then the manager rows; `Subject.addManagedSubjects` follows the
+same order.
 
 Identity is case-insensitive for both username (migration 012) and email (migration 015), with `LOWER()` unique indexes
 and lowercasing at the Zod boundary. Migration 016 adds the same for subject/assignment/group names, which the models

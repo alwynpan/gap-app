@@ -99,8 +99,6 @@ async function usersRoutes(fastify, _options) {
           return reply.code(400).send({ error: 'assignmentId is required when filtering ungrouped users' });
         }
 
-        // GET /users is admin-only since the AM authorization tightening — the
-        // User model's managedBy filter is retained but no longer set here.
         const filters = { role, status, subjectId, assignmentId, groupId };
 
         const users = await User.findAll(filters);
@@ -153,7 +151,7 @@ async function usersRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        // Self and admin always; an assignment manager may only view users inside a
+        // Self and admin always; a subject manager may only view users inside a
         // subject they manage.
         const userId = request.params.id;
         // Validate before the scope query: a malformed id reaching the uuid
@@ -165,8 +163,8 @@ async function usersRoutes(fastify, _options) {
           return;
         }
         if (
-          request.user.role === 'assignment_manager' &&
-          (await Assignment.managesAnySubjectOfUser(request.user.id, userId))
+          request.user.role === 'subject_manager' &&
+          (await Subject.filterUsersManagedBy(request.user.id, [userId])).has(userId)
         ) {
           return;
         }
@@ -193,8 +191,8 @@ async function usersRoutes(fastify, _options) {
         ]);
         // A manager sees only the part of the profile inside subjects they manage
         if (request.user.role !== 'admin' && request.user.id !== userId) {
-          const managed = await Assignment.findManagedBy(request.user.id);
-          const managedSubjectIds = new Set(managed.map((a) => a.subject_id));
+          const managed = await Subject.findManagedBy(request.user.id);
+          const managedSubjectIds = new Set(managed.map((s) => s.id));
           subjects = subjects.filter((s) => managedSubjectIds.has(s.id));
           memberships = memberships.filter((m) => managedSubjectIds.has(m.subject_id));
         }
@@ -206,7 +204,7 @@ async function usersRoutes(fastify, _options) {
     }
   );
 
-  // Create new user (admin/assignment_manager) — password is optional.
+  // Create new user (admin/subject_manager) — password is optional.
   // When no password is supplied the account is created as 'pending' and an
   // email is sent with a link for the user to set their own password.
   fastify.post(
@@ -216,7 +214,7 @@ async function usersRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.checkRole(request, reply, ['admin', 'assignment_manager']);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -239,12 +237,12 @@ async function usersRoutes(fastify, _options) {
           subjectIds,
           assignmentId,
           groupId,
-          assignmentIds,
+          managedSubjectIds,
         } = body;
 
-        // Only admins can create admin or assignment_manager users
-        if ((role === 'admin' || role === 'assignment_manager') && request.user.role !== 'admin') {
-          return reply.code(403).send({ error: 'Only admins can create admin or assignment manager users' });
+        // Only admins can create admin or subject_manager users
+        if ((role === 'admin' || role === 'subject_manager') && request.user.role !== 'admin') {
+          return reply.code(403).send({ error: 'Only admins can create admin or subject manager users' });
         }
 
         // Get role ID by name lookup (needed to know the effective role)
@@ -270,13 +268,9 @@ async function usersRoutes(fastify, _options) {
             if (!subject) {
               return reply.code(404).send({ error: 'Subject not found' });
             }
-            // AMs may only enrol users into subjects containing an assignment
-            // they manage (same rule as POST /users/import).
-            if (request.user?.role === 'assignment_manager') {
-              const manages = await Assignment.managesAnyInSubject(request.user.id, sid);
-              if (!manages) {
-                return reply.code(403).send({ error: 'Forbidden: You do not manage any assignment in this subject' });
-              }
+            const manages = await fastify.assertManagesSubject(request, reply, sid);
+            if (!manages) {
+              return reply;
             }
           }
           if (groupId && !assignmentId) {
@@ -290,12 +284,6 @@ async function usersRoutes(fastify, _options) {
             if (!subjectIds.includes(assignment.subject_id)) {
               return reply.code(400).send({ error: 'Assignment does not belong to the selected subjects' });
             }
-            // Managing an assignment in the subject is not enough to place a
-            // member into a sibling assignment — require this exact one.
-            const managesOk = await fastify.assertManagesAssignment(request, reply, assignmentId);
-            if (!managesOk) {
-              return reply;
-            }
           }
           if (groupId) {
             const group = await Group.findById(groupId);
@@ -308,16 +296,13 @@ async function usersRoutes(fastify, _options) {
           }
         }
 
-        // Assignment managers may be given assignments to manage at creation time
-        let managedAssignmentIds = [];
-        if (effectiveRole === 'assignment_manager' && Array.isArray(assignmentIds) && assignmentIds.length > 0) {
-          for (const aid of assignmentIds) {
-            const assignment = await Assignment.findById(aid);
-            if (!assignment) {
-              return reply.code(404).send({ error: 'Assignment not found' });
-            }
+        // Subject managers may be given subjects to manage at creation time
+        const subjectsToManage = effectiveRole === 'subject_manager' ? (managedSubjectIds ?? []) : [];
+        for (const sid of subjectsToManage) {
+          const subject = await Subject.findById(sid);
+          if (!subject) {
+            return reply.code(404).send({ error: 'Subject not found' });
           }
-          managedAssignmentIds = assignmentIds;
         }
 
         // Checked after the scope rules: the reply can name the owner of the email
@@ -364,11 +349,18 @@ async function usersRoutes(fastify, _options) {
               warnings.push(`User created but group placement failed: ${reason}`);
             }
           }
-        } else if (managedAssignmentIds.length > 0) {
-          await Assignment.addManagers(newUser.id, managedAssignmentIds);
+        } else if (subjectsToManage.length > 0) {
+          try {
+            await Subject.addManagedSubjects(newUser.id, subjectsToManage);
+          } catch (scopeError) {
+            // The account exists by now, so report it instead of failing the request
+            logger.error('Setting managed subjects failed after user creation', { err: scopeError.message });
+            const reason = scopeError.statusCode ? scopeError.message : 'unexpected error';
+            warnings.push(`User created but not set as a manager of the chosen subjects: ${reason}`);
+          }
         }
 
-        // Only admins can suppress the setup email; assignment managers always trigger it
+        // Only admins can suppress the setup email; subject managers always trigger it
         const shouldSendEmail = request.user?.role === 'admin' ? body.sendSetupEmail !== false : true;
         if (shouldSendEmail) {
           let delivered = false;
@@ -409,9 +401,8 @@ async function usersRoutes(fastify, _options) {
     }
   );
 
-  // Update user's group placement for one assignment (admin, or an assignment
-  // manager who manages that assignment). groupId null removes the placement in
-  // expectedGroupId.
+  // Update user's group placement for one assignment (admin, or a manager of its
+  // subject). groupId null removes the placement in expectedGroupId.
   fastify.put(
     '/users/:id/group',
     {
@@ -439,19 +430,18 @@ async function usersRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'User not found' });
         }
 
-        // Role guard, then assignment-scoped guard (admin always passes both)
-        const allowed = await fastify.requireAssignmentManager(request, reply);
+        // Role guard, then subject-scoped guard (admin always passes both)
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
-        const managesOk = await fastify.assertManagesAssignment(request, reply, body.assignmentId);
-        if (!managesOk) {
-          return reply;
-        }
-
         const assignment = await Assignment.findById(body.assignmentId);
         if (!assignment) {
           return reply.code(404).send({ error: 'Assignment not found' });
+        }
+        const managesOk = await fastify.assertManagesSubject(request, reply, assignment.subject_id);
+        if (!managesOk) {
+          return reply;
         }
 
         if (body.groupId === null) {
@@ -788,7 +778,7 @@ async function usersRoutes(fastify, _options) {
     }
   );
 
-  // Bulk import users from CSV (admin/assignment_manager only)
+  // Bulk import users from CSV (admin/subject_manager only)
   fastify.post(
     '/users/import',
     {
@@ -796,7 +786,7 @@ async function usersRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.checkRole(request, reply, ['admin', 'assignment_manager']);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -842,13 +832,9 @@ async function usersRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Subject not found' });
         }
 
-        // Assignment managers may only import into subjects containing an
-        // assignment they manage
-        if (request.user.role === 'assignment_manager') {
-          const manages = await Assignment.managesAnyInSubject(request.user.id, subjectId);
-          if (!manages) {
-            return reply.code(403).send({ error: 'Forbidden: You do not manage any assignment in this subject' });
-          }
+        const manages = await fastify.assertManagesSubject(request, reply, subjectId);
+        if (!manages) {
+          return reply;
         }
 
         // Same rule as PUT /users/:id: only admins may change someone else's account
@@ -904,11 +890,11 @@ async function usersRoutes(fastify, _options) {
         const emailMap = new Map(emailRows.map((u) => [u.email, u]));
         const studentIdMap = new Map(studentIdRows.map((u) => [u.student_id, u]));
 
-        // Enrolment lets an assignment manager view the account. For a student outside
+        // Enrolment lets a subject manager view the account. For a student outside
         // their subjects, the row must also have the right email, not just a username.
-        const isAssignmentManager = request.user.role === 'assignment_manager';
-        const inScopeIds = isAssignmentManager
-          ? await Assignment.filterUsersInManagedSubjects(
+        const isSubjectManager = request.user.role === 'subject_manager';
+        const inScopeIds = isSubjectManager
+          ? await Subject.filterUsersManagedBy(
               request.user.id,
               usernameRows.map((u) => u.id)
             )
@@ -928,15 +914,15 @@ async function usersRoutes(fastify, _options) {
             const existing = usernameMap.get(username.toLowerCase());
 
             if (existing) {
-              if (existing.role_name === 'admin' || existing.role_name === 'assignment_manager') {
+              if (existing.role_name === 'admin' || existing.role_name === 'subject_manager') {
                 errors.push({
                   row: rowNum,
                   identifier: rowLabel,
-                  reason: 'Cannot import admin or assignment manager account',
+                  reason: 'Cannot import admin or subject manager account',
                 });
                 continue;
               }
-              if (isAssignmentManager && !inScopeIds.has(existing.id) && existing.email.toLowerCase() !== email) {
+              if (isSubjectManager && !inScopeIds.has(existing.id) && existing.email.toLowerCase() !== email) {
                 errors.push({
                   row: rowNum,
                   identifier: rowLabel,
@@ -1092,7 +1078,7 @@ async function usersRoutes(fastify, _options) {
     }
   );
 
-  // Send setup email to pending users (admin/assignment_manager only)
+  // Send setup email to pending users (admin/subject_manager only)
   fastify.post(
     '/users/send-setup-emails',
     {
@@ -1100,7 +1086,7 @@ async function usersRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.checkRole(request, reply, ['admin', 'assignment_manager']);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -1112,22 +1098,12 @@ async function usersRoutes(fastify, _options) {
         await PasswordResetToken.deleteExpired();
 
         const { userIds } = request.body || {};
-        const isAssignmentManager = request.user.role === 'assignment_manager';
-
-        // AM scoping: users enrolled (any enabled state) in a subject containing
-        // an assignment the caller manages
-        let managedSubjectIds;
-        if (isAssignmentManager) {
-          const managed = await Assignment.findManagedBy(request.user.id);
-          managedSubjectIds = new Set(managed.map((a) => a.subject_id));
-        }
-        const idsInManagedSubjects = async (users) => {
-          if (users.length === 0) {
-            return new Set();
-          }
-          const rows = await Subject.findForUsers(users.map((u) => u.id));
-          return new Set(rows.filter((r) => managedSubjectIds.has(r.id)).map((r) => r.user_id));
-        };
+        const isSubjectManager = request.user.role === 'subject_manager';
+        const idsInManagedSubjects = (users) =>
+          Subject.filterUsersManagedBy(
+            request.user.id,
+            users.map((u) => u.id)
+          );
 
         // If userIds provided, send only to those; otherwise send to all pending users
         let targets;
@@ -1140,7 +1116,7 @@ async function usersRoutes(fastify, _options) {
             return reply.code(400).send({ error: 'One or more user IDs have an invalid format' });
           }
           const found = await User.findByIds(userIds);
-          if (isAssignmentManager) {
+          if (isSubjectManager) {
             // Every explicit target must be in scope — reject before any email is sent
             const inScope = await idsInManagedSubjects(found);
             if (found.some((u) => !inScope.has(u.id))) {
@@ -1150,7 +1126,7 @@ async function usersRoutes(fastify, _options) {
           targets = found.filter((u) => u.status === 'pending');
         } else {
           const all = await User.findAll({ status: 'pending' });
-          if (isAssignmentManager) {
+          if (isSubjectManager) {
             const inScope = await idsInManagedSubjects(all);
             targets = all.filter((u) => inScope.has(u.id));
           } else {

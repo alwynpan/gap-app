@@ -8,7 +8,6 @@ const {
   parseBody,
   createAssignmentSchema,
   updateAssignmentSchema,
-  setAssignmentManagersSchema,
   setJoinLockedSchema,
   importGroupMappingRowSchema,
   validateUUID,
@@ -42,14 +41,11 @@ async function assignmentsRoutes(fastify, _options) {
         let assignments;
         if (role === 'admin') {
           assignments = rows;
-        } else if (role === 'assignment_manager') {
-          // Assignments they manage, union assignments of subjects they belong to
-          const [managed, ownSubjects] = await Promise.all([
-            Assignment.findManagedBy(userId),
-            Assignment.findForUser(userId),
-          ]);
-          const allowedIds = new Set([...managed.map((a) => a.id), ...ownSubjects.map((a) => a.id)]);
-          assignments = rows.filter((a) => allowedIds.has(a.id));
+        } else if (role === 'subject_manager') {
+          // Assignments of subjects they manage or belong to
+          const [managed, memberOf] = await Promise.all([Subject.findManagedBy(userId), Subject.findForUser(userId)]);
+          const allowedIds = new Set([...managed, ...memberOf].map((s) => s.id));
+          assignments = rows.filter((a) => allowedIds.has(a.subject_id));
         } else {
           const own = await Assignment.findForUser(userId);
           const allowedIds = new Set(own.map((a) => a.id));
@@ -64,7 +60,7 @@ async function assignmentsRoutes(fastify, _options) {
     }
   );
 
-  // Get assignment by ID (admin, subject member, or its manager)
+  // Get assignment by ID (admin, subject member, or a manager of the subject)
   fastify.get(
     '/assignments/:id',
     {
@@ -231,7 +227,7 @@ async function assignmentsRoutes(fastify, _options) {
     }
   );
 
-  // Get groups of an assignment (admin, subject member, or its manager); ?enabled=true filters
+  // Get groups of an assignment (admin, subject member, or a manager of the subject); ?enabled=true filters
   fastify.get(
     '/assignments/:id/groups',
     {
@@ -269,7 +265,7 @@ async function assignmentsRoutes(fastify, _options) {
   );
 
   // Freeze/unfreeze self-service group joining for one assignment
-  // (admin, or the assignment's manager)
+  // (admin, or a manager of the subject)
   fastify.put(
     '/assignments/:id/join-lock',
     {
@@ -296,7 +292,7 @@ async function assignmentsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Assignment not found' });
         }
 
-        const allowed = await fastify.assertManagesAssignment(request, reply, assignmentId);
+        const allowed = await fastify.assertManagesSubject(request, reply, assignment.subject_id);
         if (!allowed) {
           return reply;
         }
@@ -318,7 +314,7 @@ async function assignmentsRoutes(fastify, _options) {
   );
 
   // Preview data for the mapping import: the members of the assignment's subject
-  // plus its groups. Scoped to the assignment so an assignment manager does not
+  // plus its groups. Scoped to the assignment so a subject manager does not
   // need the admin-only GET /users.
   fastify.get(
     '/assignments/:id/import-preview',
@@ -341,7 +337,7 @@ async function assignmentsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Assignment not found' });
         }
 
-        const allowed = await fastify.assertManagesAssignment(request, reply, assignmentId);
+        const allowed = await fastify.assertManagesSubject(request, reply, assignment.subject_id);
         if (!allowed) {
           return reply;
         }
@@ -382,94 +378,7 @@ async function assignmentsRoutes(fastify, _options) {
     }
   );
 
-  // Get assignment managers (admin only)
-  fastify.get(
-    '/assignments/:id/managers',
-    {
-      preHandler: async (request, reply) => {
-        if (!request.user) {
-          return reply.code(401).send({ error: 'Unauthorized' });
-        }
-        const allowed = await fastify.requireAdmin(request, reply);
-        if (!allowed) {
-          return reply;
-        }
-      },
-    },
-    async (request, reply) => {
-      try {
-        const assignmentId = request.params.id;
-        if (!validateUUID(assignmentId)) {
-          return reply.code(400).send({ error: 'Invalid assignment ID' });
-        }
-
-        const assignment = await Assignment.findById(assignmentId);
-        if (!assignment) {
-          return reply.code(404).send({ error: 'Assignment not found' });
-        }
-
-        const managers = await Assignment.getManagers(assignmentId);
-        return reply.send({ managers });
-      } catch (error) {
-        logger.error('Get assignment managers error', { err: error.message, code: error.code });
-        return reply.code(500).send({ error: 'Failed to retrieve managers' });
-      }
-    }
-  );
-
-  // Replace assignment managers (admin only)
-  fastify.put(
-    '/assignments/:id/managers',
-    {
-      preHandler: async (request, reply) => {
-        if (!request.user) {
-          return reply.code(401).send({ error: 'Unauthorized' });
-        }
-        const allowed = await fastify.requireAdmin(request, reply);
-        if (!allowed) {
-          return reply;
-        }
-      },
-    },
-    async (request, reply) => {
-      try {
-        const assignmentId = request.params.id;
-        if (!validateUUID(assignmentId)) {
-          return reply.code(400).send({ error: 'Invalid assignment ID' });
-        }
-
-        const { data: body, error: validationError } = parseBody(setAssignmentManagersSchema, request.body);
-        if (validationError) {
-          return reply.code(400).send({ error: validationError });
-        }
-
-        const assignment = await Assignment.findById(assignmentId);
-        if (!assignment) {
-          return reply.code(404).send({ error: 'Assignment not found' });
-        }
-
-        if (body.userIds.length > 0) {
-          const found = await User.findByIds(body.userIds);
-          const foundById = new Map(found.map((u) => [u.id, u]));
-          if (body.userIds.some((id) => !foundById.has(id))) {
-            return reply.code(400).send({ error: 'One or more users do not exist' });
-          }
-          if (found.some((u) => u.role_name !== 'assignment_manager')) {
-            return reply.code(400).send({ error: 'All managers must have the assignment_manager role' });
-          }
-        }
-
-        await Assignment.setManagers(assignmentId, body.userIds);
-        const managers = await Assignment.getManagers(assignmentId);
-        return reply.send({ message: 'Assignment managers updated successfully', managers });
-      } catch (error) {
-        logger.error('Set assignment managers error', { err: error.message, code: error.code });
-        return reply.code(500).send({ error: 'Failed to update managers' });
-      }
-    }
-  );
-
-  // Export user-group mappings for one assignment (admin, or its manager)
+  // Export user-group mappings for one assignment (admin, or a manager of the subject)
   fastify.get(
     '/assignments/:id/export-mappings',
     {
@@ -491,7 +400,7 @@ async function assignmentsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Assignment not found' });
         }
 
-        const allowed = await fastify.assertManagesAssignment(request, reply, assignmentId);
+        const allowed = await fastify.assertManagesSubject(request, reply, assignment.subject_id);
         if (!allowed) {
           return reply;
         }
@@ -506,7 +415,7 @@ async function assignmentsRoutes(fastify, _options) {
     }
   );
 
-  // Import user-group mappings for one assignment from CSV (admin, or its manager)
+  // Import user-group mappings for one assignment from CSV (admin, or a manager of the subject)
   fastify.post(
     '/assignments/:id/import-mappings',
     {
@@ -528,7 +437,7 @@ async function assignmentsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Assignment not found' });
         }
 
-        const allowed = await fastify.assertManagesAssignment(request, reply, assignmentId);
+        const allowed = await fastify.assertManagesSubject(request, reply, assignment.subject_id);
         if (!allowed) {
           return reply;
         }
@@ -617,11 +526,11 @@ async function assignmentsRoutes(fastify, _options) {
               continue;
             }
 
-            if (user.role_name === 'admin' || user.role_name === 'assignment_manager') {
+            if (user.role_name === 'admin' || user.role_name === 'subject_manager') {
               skipped.push({
                 email,
                 groupName,
-                reason: 'Admins and Assignment Managers cannot be assigned to a group',
+                reason: 'Admins and Subject Managers cannot be assigned to a group',
               });
               continue;
             }
@@ -657,10 +566,7 @@ async function assignmentsRoutes(fastify, _options) {
   );
 }
 
-/**
- * Shared read-scope check: admin, subject member, or (for assignment managers)
- * manager of this assignment.
- */
+/** Shared read-scope check: admin, subject member, or manager of the subject. */
 async function canAccessAssignment(user, assignment) {
   if (user.role === 'admin') {
     return true;
@@ -668,8 +574,8 @@ async function canAccessAssignment(user, assignment) {
   if (await Subject.isMember(assignment.subject_id, user.id)) {
     return true;
   }
-  if (user.role === 'assignment_manager') {
-    return Assignment.isManager(user.id, assignment.id);
+  if (user.role === 'subject_manager') {
+    return Subject.isManager(assignment.subject_id, user.id);
   }
   return false;
 }

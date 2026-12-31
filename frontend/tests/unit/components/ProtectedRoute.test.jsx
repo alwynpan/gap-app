@@ -32,7 +32,7 @@ describe('ProtectedRoute', () => {
       loading: true,
       isAuthenticated: false,
       isAdmin: false,
-      isAssignmentManager: false,
+      isSubjectManager: false,
     });
 
     const { container } = renderRoute();
@@ -44,7 +44,7 @@ describe('ProtectedRoute', () => {
       loading: false,
       isAuthenticated: false,
       isAdmin: false,
-      isAssignmentManager: false,
+      isSubjectManager: false,
     });
 
     renderRoute();
@@ -57,7 +57,7 @@ describe('ProtectedRoute', () => {
       loading: false,
       isAuthenticated: true,
       isAdmin: false,
-      isAssignmentManager: true,
+      isSubjectManager: true,
     });
 
     renderRoute({ requireAdmin: true });
@@ -70,10 +70,10 @@ describe('ProtectedRoute', () => {
       loading: false,
       isAuthenticated: true,
       isAdmin: false,
-      isAssignmentManager: false,
+      isSubjectManager: false,
     });
 
-    renderRoute({ requireAssignmentManager: true });
+    renderRoute({ requireSubjectManager: true });
     expect(screen.queryByText('Secret Content')).not.toBeInTheDocument();
     expect(screen.getByText('Dashboard Page')).toBeInTheDocument();
   });
@@ -83,10 +83,10 @@ describe('ProtectedRoute', () => {
       loading: false,
       isAuthenticated: true,
       isAdmin: true,
-      isAssignmentManager: true,
+      isSubjectManager: true,
     });
 
-    renderRoute({ requireAdmin: true, requireAssignmentManager: true });
+    renderRoute({ requireAdmin: true, requireSubjectManager: true });
     expect(screen.getByText('Secret Content')).toBeInTheDocument();
   });
 });

@@ -58,7 +58,7 @@ describe('POST /api/auth/login', () => {
     expect(body.user.role).toBe('admin');
   });
 
-  it('login payload includes subjects/memberships/managedAssignments and no group claims', async () => {
+  it('login payload includes subjects/memberships/managedSubjects and no group claims', async () => {
     const subject = await createSubject({ name: 'LoginSubject' });
     const assignment = await createAssignment({ subjectId: subject.id, name: 'A1' });
     const group = await createGroup({ assignmentId: assignment.id, name: 'LoginGroup' });
@@ -82,7 +82,7 @@ describe('POST /api/auth/login', () => {
       group_name: 'LoginGroup',
       subject_id: subject.id,
     });
-    expect(body.user.managedAssignments).toEqual([]);
+    expect(body.user.managedSubjects).toEqual([]);
     expect(body.user).not.toHaveProperty('groupId');
     expect(body.user).not.toHaveProperty('groupName');
 
@@ -95,11 +95,10 @@ describe('POST /api/auth/login', () => {
     expect(claims).not.toHaveProperty('memberships');
   });
 
-  it('assignment manager login includes managedAssignments', async () => {
+  it('subject manager login includes managedSubjects', async () => {
     const subject = await createSubject({ name: 'AMSubject' });
-    const assignment = await createAssignment({ subjectId: subject.id, name: 'ManagedA' });
-    const am = await createUser({ username: 'am1', email: 'am1@test.com', role: 'assignment_manager' });
-    await assignManager(am.id, assignment.id);
+    const am = await createUser({ username: 'am1', email: 'am1@test.com', role: 'subject_manager' });
+    await assignManager(am.id, subject.id);
 
     const res = await app.inject({
       method: 'POST',
@@ -108,9 +107,7 @@ describe('POST /api/auth/login', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.body);
-    expect(body.user.managedAssignments).toHaveLength(1);
-    expect(body.user.managedAssignments[0].id).toBe(assignment.id);
-    expect(body.user.managedAssignments[0].subject_id).toBe(subject.id);
+    expect(body.user.managedSubjects).toEqual([{ id: subject.id, name: 'AMSubject' }]);
   });
 
   it('returns 401 for wrong password', async () => {
@@ -334,7 +331,7 @@ describe('GET /api/auth/me', () => {
     expect(body.user).not.toHaveProperty('password_hash');
   });
 
-  it('includes subjects/memberships/managedAssignments and no group claims', async () => {
+  it('includes subjects/memberships/managedSubjects and no group claims', async () => {
     const subject = await createSubject({ name: 'MeSubject' });
     const assignment = await createAssignment({ subjectId: subject.id, name: 'A1' });
     const group = await createGroup({ assignmentId: assignment.id, name: 'MeGroup' });
@@ -353,7 +350,7 @@ describe('GET /api/auth/me', () => {
     expect(body.user.subjects).toEqual([{ id: subject.id, name: 'MeSubject' }]);
     expect(body.user.memberships).toHaveLength(1);
     expect(body.user.memberships[0].group_id).toBe(group.id);
-    expect(body.user.managedAssignments).toEqual([]);
+    expect(body.user.managedSubjects).toEqual([]);
     expect(body.user).not.toHaveProperty('groupId');
     expect(body.user).not.toHaveProperty('groupName');
   });

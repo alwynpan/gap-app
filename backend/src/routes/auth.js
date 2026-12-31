@@ -1,7 +1,6 @@
 const User = require('../models/User');
 const Role = require('../models/Role');
 const Subject = require('../models/Subject');
-const Assignment = require('../models/Assignment');
 const UserGroup = require('../models/UserGroup');
 const PasswordResetToken = require('../models/PasswordResetToken');
 const { sendPasswordResetEmail, sendPasswordSetupEmail } = require('../services/email');
@@ -44,7 +43,7 @@ async function authRoutes(fastify, _options) {
 
       const { username, email, firstName, lastName, studentId } = body;
 
-      // Reject any attempt to register with admin or assignment_manager role
+      // Reject any attempt to register with admin or subject_manager role
       if (request.body.role && request.body.role !== 'user') {
         return reply.code(403).send({ error: 'Registration is only available for regular user accounts' });
       }
@@ -151,10 +150,10 @@ async function authRoutes(fastify, _options) {
           role: user.role_name,
         });
 
-        const [subjects, memberships, managedAssignments] = await Promise.all([
+        const [subjects, memberships, managedSubjects] = await Promise.all([
           Subject.findForUser(user.id),
           UserGroup.findMembershipsForUser(user.id),
-          user.role_name === 'assignment_manager' ? Assignment.findManagedBy(user.id) : Promise.resolve([]),
+          user.role_name === 'subject_manager' ? Subject.findManagedBy(user.id) : Promise.resolve([]),
         ]);
 
         return reply.send({
@@ -170,7 +169,7 @@ async function authRoutes(fastify, _options) {
             studentId: user.student_id,
             subjects: subjects.map((s) => ({ id: s.id, name: s.name })),
             memberships,
-            managedAssignments,
+            managedSubjects,
           },
         });
       } catch (error) {
@@ -202,10 +201,10 @@ async function authRoutes(fastify, _options) {
           return reply.code(401).send({ error: 'User not found' });
         }
 
-        const [subjects, memberships, managedAssignments] = await Promise.all([
+        const [subjects, memberships, managedSubjects] = await Promise.all([
           Subject.findForUser(freshUser.id),
           UserGroup.findMembershipsForUser(freshUser.id),
-          freshUser.role_name === 'assignment_manager' ? Assignment.findManagedBy(freshUser.id) : Promise.resolve([]),
+          freshUser.role_name === 'subject_manager' ? Subject.findManagedBy(freshUser.id) : Promise.resolve([]),
         ]);
 
         return reply.send({
@@ -219,7 +218,7 @@ async function authRoutes(fastify, _options) {
             studentId: freshUser.student_id,
             subjects: subjects.map((s) => ({ id: s.id, name: s.name })),
             memberships,
-            managedAssignments,
+            managedSubjects,
           },
         });
       } catch (error) {

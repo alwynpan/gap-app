@@ -18,7 +18,6 @@ const pool = require('../../../src/db/pool');
 const SUBJECT_ID = 's0000000-0000-4000-8000-000000000001';
 const ASSIGNMENT_ID = 'a0000000-0000-4000-8000-000000000001';
 const GROUP_ID = 'g0000000-0000-4000-8000-000000000001';
-const MANAGER_ID = 'm0000000-0000-4000-8000-000000000001';
 
 describe('User Model', () => {
   beforeEach(() => {
@@ -123,17 +122,6 @@ describe('User Model', () => {
       expect(sql).toContain('NOT EXISTS');
       expect(sql).toContain('ug.assignment_id = $2');
       expect(values).toEqual([ASSIGNMENT_ID, ASSIGNMENT_ID]);
-    });
-
-    it('scopes users by managedBy via assignment_managers', async () => {
-      pool.query.mockResolvedValue({ rows: [] });
-
-      await User.findAll({ managedBy: MANAGER_ID });
-
-      const [sql, values] = pool.query.mock.calls[0];
-      expect(sql).toContain('JOIN assignment_managers am ON am.assignment_id = a.id');
-      expect(sql).toContain('am.user_id = $1');
-      expect(values).toEqual([MANAGER_ID]);
     });
 
     it('combines multiple filters with sequential placeholders', async () => {

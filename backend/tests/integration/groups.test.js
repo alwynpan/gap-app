@@ -40,11 +40,11 @@ beforeEach(async () => {
   subject = await createSubject({ name: 'BaseSubject' });
   assignment = await createAssignment({ subjectId: subject.id, name: 'A1' });
 
-  am1 = await createUser({ username: 'am1', email: 'am1@test.com', role: 'assignment_manager' });
-  await assignManager(am1.id, assignment.id);
+  am1 = await createUser({ username: 'am1', email: 'am1@test.com', role: 'subject_manager' });
+  await assignManager(am1.id, subject.id);
   amToken = await loginAs(app, 'am1', 'TestPass123!');
 
-  am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'assignment_manager' });
+  am2 = await createUser({ username: 'am2', email: 'am2@test.com', role: 'subject_manager' });
   am2Token = await loginAs(app, 'am2', 'TestPass123!');
 
   user1 = await createUser({ username: 'user1', email: 'user1@test.com', role: 'user' });
@@ -71,7 +71,7 @@ describe('GET /api/groups/:id', () => {
     expect(Array.isArray(body.members)).toBe(true);
   });
 
-  it('admin and managing AM can view the group', async () => {
+  it('admin and managing SM can view the group', async () => {
     const g = await createGroup({ assignmentId: assignment.id, name: 'StaffGroup' });
     for (const token of [adminToken, amToken]) {
       const res = await app.inject({
@@ -95,7 +95,7 @@ describe('GET /api/groups/:id', () => {
     expect(res.statusCode).toBe(403);
   });
 
-  it('non-managing AM (not a subject member) gets 403', async () => {
+  it('non-managing SM (not a subject member) gets 403', async () => {
     const g = await createGroup({ assignmentId: assignment.id, name: 'AMScopedGroup' });
     const res = await app.inject({
       method: 'GET',
@@ -178,7 +178,7 @@ describe('POST /api/groups', () => {
     expect(res.statusCode).toBe(201);
   });
 
-  it('managing AM can create a group in their assignment', async () => {
+  it('managing SM can create a group in their assignment', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/groups',
@@ -188,7 +188,18 @@ describe('POST /api/groups', () => {
     expect(res.statusCode).toBe(201);
   });
 
-  it('AM cannot create a group in an assignment they do not manage', async () => {
+  it('SM can create a group in an assignment added after they became manager', async () => {
+    const later = await createAssignment({ subjectId: subject.id, name: 'AddedLater' });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/groups',
+      headers: { authorization: `Bearer ${amToken}` },
+      payload: { assignmentId: later.id, name: 'LaterGroup' },
+    });
+    expect(res.statusCode).toBe(201);
+  });
+
+  it('SM cannot create a group in a subject they do not manage', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/groups',
@@ -286,7 +297,7 @@ describe('POST /api/groups/bulk', () => {
     expect(res.statusCode).toBe(409);
   });
 
-  it('managing AM can bulk create; unmanaged AM gets 403', async () => {
+  it('managing SM can bulk create; unmanaged SM gets 403', async () => {
     const ok = await app.inject({
       method: 'POST',
       url: '/api/groups/bulk',
@@ -389,7 +400,7 @@ describe('PUT /api/groups/:id', () => {
     expect(res.statusCode).toBe(404);
   });
 
-  it('managing AM can update; unmanaged AM gets 403', async () => {
+  it('managing SM can update; unmanaged SM gets 403', async () => {
     const g = await createGroup({ assignmentId: assignment.id, name: 'AMUpdateTarget' });
     const ok = await app.inject({
       method: 'PUT',
@@ -431,7 +442,7 @@ describe('DELETE /api/groups/:id', () => {
     expect(users.rows[0].c).toBe(1);
   });
 
-  it('managing AM can delete; unmanaged AM gets 403', async () => {
+  it('managing SM can delete; unmanaged SM gets 403', async () => {
     const g1 = await createGroup({ assignmentId: assignment.id, name: 'AMDel1' });
     const g2 = await createGroup({ assignmentId: assignment.id, name: 'AMDel2' });
 
@@ -504,7 +515,7 @@ describe('DELETE /api/groups/bulk', () => {
     expect(invalid.statusCode).toBe(400);
   });
 
-  it('managing AM can bulk delete groups of their assignment', async () => {
+  it('managing SM can bulk delete groups of their subject', async () => {
     const g1 = await createGroup({ assignmentId: assignment.id, name: 'AMBulkDel1' });
     const res = await app.inject({
       method: 'DELETE',
@@ -516,8 +527,9 @@ describe('DELETE /api/groups/bulk', () => {
     expect(JSON.parse(res.body).deleted).toBe(1);
   });
 
-  it('AM bulk delete including a group of an unmanaged assignment returns 403', async () => {
-    const a2 = await createAssignment({ subjectId: subject.id, name: 'A2' });
+  it('SM bulk delete including a group of an unmanaged subject returns 403', async () => {
+    const otherSubject = await createSubject({ name: 'UnmanagedSubject' });
+    const a2 = await createAssignment({ subjectId: otherSubject.id, name: 'A2' });
     const managed = await createGroup({ assignmentId: assignment.id, name: 'ManagedG' });
     const unmanaged = await createGroup({ assignmentId: a2.id, name: 'UnmanagedG' });
     const res = await app.inject({
@@ -686,9 +698,9 @@ describe('POST /api/groups/:id/join', () => {
     expect(badId.statusCode).toBe(400);
   });
 
-  // The bypass is assignment-scoped. am2 manages nothing, so inside this
+  // The bypass is subject-scoped. am2 manages nothing, so inside this
   // assignment they are an ordinary participant and the lock applies.
-  it('a locked assignment also blocks an AM who does not manage it', async () => {
+  it('a locked assignment also blocks an SM who does not manage the subject', async () => {
     const g = await createGroup({ assignmentId: assignment.id, name: 'LockedForOtherAM' });
     await addUserToSubject(am2.id, subject.id);
     await app.inject({
@@ -741,7 +753,7 @@ describe('POST /api/groups/:id/join', () => {
         headers: { authorization: `Bearer ${token}` },
       });
       expect(res.statusCode).toBe(403);
-      expect(JSON.parse(res.body).error).toBe('Admins and Assignment Managers cannot be assigned to a group');
+      expect(JSON.parse(res.body).error).toBe('Admins and Subject Managers cannot be assigned to a group');
     }
     const { rows } = await getPool().query('SELECT 1 FROM user_groups WHERE group_id = $1', [g.id]);
     expect(rows).toHaveLength(0);

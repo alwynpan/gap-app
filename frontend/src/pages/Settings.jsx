@@ -6,14 +6,14 @@ import { API_BASE } from '../config.js';
 
 /**
  * Per-assignment group-join locks. Admins see every assignment; a manager sees
- * only the ones they actually manage, since the lock endpoint requires exact
- * management and /assignments also returns subjects they merely belong to.
+ * only those of subjects they manage, since the lock endpoint requires managing
+ * the subject and /assignments also returns subjects they merely belong to.
  */
 function Settings() {
-  const { isAdmin, managedAssignmentIds } = useAuth();
+  const { isAdmin, managedSubjectIds } = useAuth();
   // AuthContext rebuilds this array every render, so depend on a stable key
   // rather than the array identity or the fetch effect would loop.
-  const managedKey = managedAssignmentIds.join(',');
+  const managedKey = managedSubjectIds.join(',');
   const [assignments, setAssignments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState(null);
@@ -25,10 +25,10 @@ function Settings() {
       const res = await api.get(`${API_BASE}/assignments`);
       const all = res.data.assignments || [];
       // /assignments also returns assignments from subjects the manager merely
-      // belongs to; the lock endpoint requires managing them, so showing those
+      // belongs to; the lock endpoint requires managing the subject, so showing those
       // rows would offer a toggle that always 403s.
       const managed = new Set(managedKey ? managedKey.split(',') : []);
-      setAssignments(isAdmin ? all : all.filter((a) => managed.has(a.id)));
+      setAssignments(isAdmin ? all : all.filter((a) => managed.has(a.subject_id)));
       setError('');
     } catch (_err) {
       setError('Failed to load settings');

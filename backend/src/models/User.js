@@ -56,17 +56,6 @@ class User {
       }
       conditions.push(`EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id = u.id AND ${groupCondition})`);
     }
-    if (filters.managedBy) {
-      // Assignment-manager scoping: users enrolled in subjects containing
-      // assignments managed by this user
-      conditions.push(
-        `EXISTS (SELECT 1 FROM user_subjects us
-                 JOIN assignments a ON a.subject_id = us.subject_id
-                 JOIN assignment_managers am ON am.assignment_id = a.id
-                 WHERE us.user_id = u.id AND am.user_id = $${idx++})`
-      );
-      values.push(filters.managedBy);
-    }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
@@ -218,7 +207,8 @@ class User {
   /**
    * Update a user, refusing to disable or demote the last enabled admin.
    * Changing the role to a staff role also removes the user from all groups,
-   * because only regular users can be group members.
+   * because only regular users can be group members. Changing it away from
+   * subject manager clears the subjects they manage.
    *
    * @throws {Error} statusCode 400 when no enabled admin would remain.
    */
@@ -285,6 +275,12 @@ class User {
            WHERE user_id = $1 AND EXISTS (SELECT 1 FROM roles WHERE id = $2 AND name <> 'user')`,
           [id, updates.roleId]
         );
+        // Promoting someone again later must not bring old access back
+        await client.query(
+          `DELETE FROM subject_managers
+           WHERE user_id = $1 AND EXISTS (SELECT 1 FROM roles WHERE id = $2 AND name <> 'subject_manager')`,
+          [id, updates.roleId]
+        );
       }
       await client.query('COMMIT');
       return result.rows[0] || null;
@@ -332,7 +328,7 @@ class User {
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock($1)', [ADMIN_INVARIANT_LOCK]);
-      // Lock in id order, as Assignment.setManagers does, so the two cannot deadlock.
+      // Lock in id order, as Subject.setManagers does, so the two cannot deadlock.
       await client.query('SELECT 1 FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE', [ids]);
 
       const { rows: survivors } = await client.query(
