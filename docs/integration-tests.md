@@ -50,7 +50,7 @@ backend/
 
 | Suite                 | Tests | Focus                                                                 |
 | --------------------- | ----: | --------------------------------------------------------------------- |
-| `users.test.js`       |    87 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
+| `users.test.js`       |    99 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
 | `groups.test.js`      |    56 | Group CRUD, capacity, join/leave, per-assignment placement            |
 | `assignments.test.js` |    58 | Assignment CRUD, manager assignment, join lock, mapping import/export |
 | `subjects.test.js`    |    54 | Subject CRUD, enrolment, per-subject suspension, cascade deletion     |
@@ -58,7 +58,7 @@ backend/
 | `migrations.test.js`  |     8 | Legacy pre-UUID database upgrade and convergence with a fresh install |
 | `concurrency.test.js` |    16 | Overlapping placements, admin and manager changes, password links     |
 | `server.test.js`      |     1 | Health check used by the production Docker image                      |
-| **Total**             |   314 |                                                                       |
+| **Total**             |   326 |                                                                       |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
@@ -92,7 +92,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ---
 
-### `users.test.js` — 87 tests
+### `users.test.js` — 99 tests
 
 | Endpoint                      | Scenario                                                                     |
 | ----------------------------- | ---------------------------------------------------------------------------- |
@@ -125,7 +125,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ Changing the role to staff removes all groups, keeps enrolments           |
 |                               | ✅ Admin disables user                                                       |
 |                               | ✅ Cannot disable built-in admin → 400                                       |
-|                               | ✅ Assignment manager cannot edit admin → 403                                |
+|                               | ✅ Assignment manager cannot edit admins or students they manage → 403       |
 |                               | ✅ Username change prevented → 400                                           |
 | `PUT /api/users/:id/group`    | ✅ Admin assigns user to group                                               |
 |                               | ✅ Admin removes user from group (null)                                      |
@@ -147,11 +147,17 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ Own ID in list → 400                                                      |
 | `POST /api/users/import`      | ✅ Admin imports new users                                                   |
 |                               | ✅ Setup emails not sent → users imported, listed in `emailErrors`           |
-|                               | ✅ Skip existing (conflictAction=skip)                                       |
+|                               | ✅ conflictAction=skip enrols existing students, details unchanged           |
+|                               | ✅ Suspended students are reported and stay suspended                        |
+|                               | ✅ A student repeated in the payload is counted once                         |
+|                               | ✅ conflictAction=skip does not enrol staff accounts → error entry           |
+|                               | ✅ AM can enrol existing students only from subjects they manage             |
 |                               | ✅ Overwrite existing (conflictAction=overwrite)                             |
+|                               | ✅ Student IDs are replaced or removed only with replaceStudentIds=true      |
+|                               | ✅ Missing names are replaced with '-' only with clearMissingNames=true      |
+|                               | ✅ AM sending conflictAction=overwrite → 403, nothing imported               |
 |                               | ✅ Cannot overwrite admin account                                            |
 |                               | ✅ Assignment manager can import users                                       |
-|                               | ✅ AM importing with overwrite skips admin/AM accounts → error entry         |
 |                               | ✅ Empty users array → 400                                                   |
 |                               | ✅ Regular user → 403                                                        |
 

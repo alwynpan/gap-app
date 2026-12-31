@@ -413,11 +413,13 @@ Tests bulk actions in the Users and Groups tables.
 
 Tests the multi-step Import Users wizard.
 
-| Test                                                        | What it verifies                                                                                                                      |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| upload CSV and import new users successfully                | Uploading a valid CSV advances through Map Columns → Preview (row shown as "New") → Import → Result ("Import Complete", "1 imported") |
-| preview shows conflict for duplicate username               | A CSV row with an existing username shows "Existing – skip" badge and the summary shows "1 conflict"                                  |
-| preview shows invalid for rows with missing required fields | A CSV row with a blank email shows a "Missing:" badge and "1 invalid" summary; the Import button is disabled                          |
+| Test                                                          | What it verifies                                                                                                                      |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| upload CSV and import new users successfully                  | Uploading a valid CSV advances through Map Columns → Preview (row shown as "New") → Import → Result ("Import Complete", "1 imported") |
+| adds students who already have an account                     | A row for an existing student adds them to the subject and does not change their name or student ID                                   |
+| preview shows an existing account for a duplicate username    | A CSV row with an existing username shows "Existing – keep details" badge and the summary shows "1 existing"                          |
+| overwrite removes saved details only after they are confirmed | Overwrite keeps a saved student ID and last name that the file does not have; with both options selected, they are removed            |
+| preview shows invalid for rows with missing required fields   | A CSV row with a blank email shows a "Missing:" badge and "1 invalid" summary; the Import button is disabled                          |
 
 ---
 
@@ -449,7 +451,7 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `subjects.spec.js`           |       9 |
 | `subject-landing.spec.js`    |       6 |
 | `subject-suspension.spec.js` |       3 |
-| `assignments.spec.js`        |       8 |
+| `assignments.spec.js`        |       9 |
 | `hierarchy-workflow.spec.js` |       1 |
 | `groups-advanced.spec.js`    |      11 |
 | `join-constraints.spec.js`   |       4 |
@@ -458,8 +460,8 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `users-advanced.spec.js`     |       7 |
 | `typed-deletion.spec.js`     |       6 |
 | `bulk-operations.spec.js`    |       4 |
-| `import-users.spec.js`       |       5 |
-| **Total**                    | **159** |
+| `import-users.spec.js`       |       7 |
+| **Total**                    | **162** |
 
 ---
 

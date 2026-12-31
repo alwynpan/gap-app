@@ -211,6 +211,34 @@ function getMissingFields(user) {
   return missing;
 }
 
+// ── Overwrite options ──────────────────────────────────────────────────────
+
+/** A check box that must be ticked before an overwrite may remove saved details. */
+function RemovalOption({ id, label, hint, warning, checked, onChange }) {
+  return (
+    <div className="mt-3 max-w-md">
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          aria-describedby={`${id}-hint`}
+          className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+        />
+        <span>{label}</span>
+      </label>
+      <p id={`${id}-hint`} className="text-xs text-gray-500 mt-1">
+        {hint}
+      </p>
+      {checked && warning && (
+        <p role="status" className="mt-2 text-sm font-medium text-red-700">
+          {warning}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ── Step indicator ─────────────────────────────────────────────────────────
 
 const STEPS = ['Upload', 'Map Columns', 'Preview', 'Result'];
@@ -274,6 +302,8 @@ export default function ImportUsers() {
   const [existingByEmail, setExistingByEmail] = useState(new Map());
   const [existingByStudentId, setExistingByStudentId] = useState(new Map());
   const [conflictAction, setConflictAction] = useState('skip');
+  const [replaceStudentIds, setReplaceStudentIds] = useState(false);
+  const [clearMissingNames, setClearMissingNames] = useState(false);
   const [subjects, setSubjects] = useState([]);
   const [subjectId, setSubjectId] = useState('');
   const [subjectsError, setSubjectsError] = useState('');
@@ -385,25 +415,19 @@ export default function ImportUsers() {
       setExistingByEmail(byMail);
       setExistingByStudentId(bySid);
 
-      // Track seen values to detect intra-CSV duplicates
+      // Track seen values to detect intra-CSV duplicates (student IDs: see rowStatuses)
       const seenUsernames = new Set();
       const seenEmails = new Set();
-      const seenStudentIds = new Set();
       const rows = csvRows.map((rawRow, idx) => {
         const user = applyMapping(rawRow, mapping, csvHeaders.length);
         const uname = user.username?.toLowerCase();
         const mail = user.email?.toLowerCase();
-        const sid = user.studentId?.toLowerCase();
-        const duplicate =
-          (uname && seenUsernames.has(uname)) || (mail && seenEmails.has(mail)) || (sid && seenStudentIds.has(sid));
+        const duplicate = (uname && seenUsernames.has(uname)) || (mail && seenEmails.has(mail));
         if (uname) {
           seenUsernames.add(uname);
         }
         if (mail) {
           seenEmails.add(mail);
-        }
-        if (sid) {
-          seenStudentIds.add(sid);
         }
         return { ...user, _rowIndex: idx + 1, _missing: getMissingFields(user), _duplicate: duplicate };
       });
@@ -424,18 +448,18 @@ export default function ImportUsers() {
     }
     const byUsername = row.username && existingByUsername.get(row.username.toLowerCase());
     if (byUsername) {
-      if (conflictAction === 'skip') {
-        return 'skip';
-      }
       if (byUsername.role_name === 'admin' || byUsername.role_name === 'assignment_manager') {
         return 'protected';
+      }
+      if (conflictAction === 'skip') {
+        return 'skip';
       }
       // When overwriting, check if the incoming email/studentId belongs to a different user
       const emailOwner = row.email && existingByEmail.get(row.email.toLowerCase());
       if (emailOwner && emailOwner.id !== byUsername.id) {
         return 'conflict';
       }
-      const sidOwner = row.studentId && existingByStudentId.get(row.studentId.toLowerCase());
+      const sidOwner = replaceStudentIds && row.studentId && existingByStudentId.get(row.studentId.toLowerCase());
       if (sidOwner && sidOwner.id !== byUsername.id) {
         return 'conflict';
       }
@@ -451,6 +475,24 @@ export default function ImportUsers() {
     return 'new';
   };
 
+  // A student ID repeated in the file is a problem only for rows that will save it
+  const claimedStudentIds = new Set();
+  const rowStatuses = new Map(
+    previewRows.map((row) => {
+      const status = row._missing.length > 0 ? 'invalid' : getConflictStatus(row);
+      const savesId = status === 'new' || (status === 'overwrite' && replaceStudentIds);
+      const id = savesId && row.studentId?.toLowerCase();
+      if (!id) {
+        return [row, status];
+      }
+      if (claimedStudentIds.has(id)) {
+        return [row, 'duplicate'];
+      }
+      claimedStudentIds.add(id);
+      return [row, status];
+    })
+  );
+
   // ── Import ───────────────────────────────────────────────────────────────
 
   const handleImport = async () => {
@@ -462,13 +504,7 @@ export default function ImportUsers() {
     setSubmitError('');
     try {
       const validUsers = previewRows
-        .filter((r) => {
-          if (r._missing.length > 0 || r._duplicate) {
-            return false;
-          }
-          const st = getConflictStatus(r);
-          return st !== 'conflict';
-        })
+        .filter((r) => !['invalid', 'duplicate', 'conflict'].includes(rowStatuses.get(r)))
         .map(({ _rowIndex, _missing, _duplicate, ...user }) => {
           const clean = {};
           for (const [k, v] of Object.entries(user)) {
@@ -480,12 +516,15 @@ export default function ImportUsers() {
       const res = await api.post(`${API_BASE}/users/import`, {
         users: validUsers,
         conflictAction,
+        replaceStudentIds: conflictAction === 'overwrite' && replaceStudentIds,
+        clearMissingNames: conflictAction === 'overwrite' && clearMissingNames,
         sendSetupEmail,
         subjectId,
       });
       setResult({
         ...res.data,
-        skippedInvalid: previewRows.filter((r) => r._missing.length > 0 || r._duplicate).length,
+        conflictAction,
+        notSent: previewRows.length - validUsers.length,
       });
       setStep(4);
     } catch (e) {
@@ -513,6 +552,8 @@ export default function ImportUsers() {
     setExistingByEmail(new Map());
     setExistingByStudentId(new Map());
     setConflictAction('skip');
+    setReplaceStudentIds(false);
+    setClearMissingNames(false);
     setSubjectId('');
     setPreviewError('');
     setSubmitError('');
@@ -521,17 +562,43 @@ export default function ImportUsers() {
 
   // ── Preview summary counts ───────────────────────────────────────────────
 
-  const newCount = previewRows.filter(
-    (r) => r._missing.length === 0 && !r._duplicate && getConflictStatus(r) === 'new'
+  const countRows = (...statuses) => previewRows.filter((r) => statuses.includes(rowStatuses.get(r))).length;
+  const newCount = countRows('new');
+  const existingCount = countRows('skip', 'overwrite');
+  // What each removal option would take away: saved details the file does not have
+  const overwritten = previewRows
+    .filter((r) => rowStatuses.get(r) === 'overwrite')
+    .map((row) => ({ row, saved: existingByUsername.get(row.username.toLowerCase()) }));
+  const removedIdCount = overwritten.filter(({ row, saved }) => !row.studentId && saved.student_id).length;
+  const losesName = (incoming, savedName) => !incoming && savedName && savedName !== '-';
+  const clearedNameCount = overwritten.filter(
+    ({ row, saved }) => losesName(row.firstName, saved.first_name) || losesName(row.lastName, saved.last_name)
   ).length;
-  const conflictCount = previewRows.filter(
-    (r) => r._missing.length === 0 && !r._duplicate && ['skip', 'overwrite', 'protected'].includes(getConflictStatus(r))
-  ).length;
-  const duplicateCount = previewRows.filter((r) => r._missing.length === 0 && r._duplicate).length;
-  const unresolvableCount = previewRows.filter(
-    (r) => r._missing.length === 0 && !r._duplicate && getConflictStatus(r) === 'conflict'
-  ).length;
-  const invalidCount = previewRows.filter((r) => r._missing.length > 0).length;
+  const removedIdWarning =
+    removedIdCount > 0 &&
+    (removedIdCount === 1
+      ? '1 student has no ID in this file. Their saved ID will be removed.'
+      : `${removedIdCount} students have no ID in this file. Their saved IDs will be removed.`);
+  const clearedNameWarning =
+    clearedNameCount > 0 &&
+    (clearedNameCount === 1
+      ? '1 student has a name missing in this file. The saved name will be replaced with “-”.'
+      : `${clearedNameCount} students have a name missing in this file. The saved names will be replaced with “-”.`);
+  const staffCount = countRows('protected');
+  const duplicateCount = countRows('duplicate');
+  const unresolvableCount = countRows('conflict');
+  const invalidCount = countRows('invalid');
+
+  const resultSummary =
+    result &&
+    [
+      `${result.imported} imported`,
+      // The API counts these only for accounts that kept their details
+      ...(result.conflictAction === 'skip'
+        ? [`${result.enrolled} existing added`, `${result.skipped} already in subject`]
+        : []),
+      ...(result.notSent > 0 ? [`${result.notSent} row${result.notSent !== 1 ? 's' : ''} not sent`] : []),
+    ].join(' · ');
 
   // ── Render ───────────────────────────────────────────────────────────────
 
@@ -746,10 +813,16 @@ export default function ImportUsers() {
                   <Check className="w-3.5 h-3.5" />
                   {newCount} new
                 </span>
-                {conflictCount > 0 && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-yellow-50 border border-yellow-200 text-yellow-700 rounded-full text-xs font-medium">
+                {existingCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50 border border-blue-200 text-blue-700 rounded-full text-xs font-medium">
+                    <Check className="w-3.5 h-3.5" />
+                    {existingCount} existing
+                  </span>
+                )}
+                {staffCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-orange-50 border border-orange-200 text-orange-700 rounded-full text-xs font-medium">
                     <AlertTriangle className="w-3.5 h-3.5" />
-                    {conflictCount} conflict{conflictCount !== 1 ? 's' : ''}
+                    {staffCount} staff (will skip)
                   </span>
                 )}
                 {duplicateCount > 0 && (
@@ -797,7 +870,7 @@ export default function ImportUsers() {
                     </select>
                     <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
                   </div>
-                  <p className="text-xs text-gray-500 mt-1">Imported users will be enrolled in this subject.</p>
+                  <p className="text-xs text-gray-500 mt-1">New and existing students are added to this subject.</p>
                   {subjectsError && <p className="text-xs text-red-600 mt-1">{subjectsError}</p>}
                 </div>
                 <fieldset>
@@ -812,7 +885,7 @@ export default function ImportUsers() {
                         onChange={() => setConflictAction('skip')}
                         className="text-primary-600 focus:ring-primary-500"
                       />
-                      <span>Skip</span>
+                      <span>Keep their details</span>
                     </label>
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
@@ -823,9 +896,29 @@ export default function ImportUsers() {
                         onChange={() => setConflictAction('overwrite')}
                         className="text-primary-600 focus:ring-primary-500"
                       />
-                      <span>Overwrite (email, first/last name, student ID)</span>
+                      <span>Overwrite (email, first/last name)</span>
                     </label>
                   </div>
+                  {conflictAction === 'overwrite' && (
+                    <>
+                      <RemovalOption
+                        id="replace-ids"
+                        label="Replace student IDs too"
+                        hint="If the file has no ID for a student, the saved ID is removed. Leave this unticked to keep all saved IDs."
+                        warning={removedIdWarning}
+                        checked={replaceStudentIds}
+                        onChange={setReplaceStudentIds}
+                      />
+                      <RemovalOption
+                        id="clear-names"
+                        label="Clear names missing from the file"
+                        hint="If the file has only a first or last name for a student, the other name becomes “-”. Leave this unticked to keep the saved name."
+                        warning={clearedNameWarning}
+                        checked={clearMissingNames}
+                        onChange={setClearMissingNames}
+                      />
+                    </>
+                  )}
                 </fieldset>
               </div>
 
@@ -859,14 +952,14 @@ export default function ImportUsers() {
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {previewRows.map((row) => {
-                      const status = row._missing.length > 0 ? 'invalid' : getConflictStatus(row);
+                      const status = rowStatuses.get(row);
                       const rowCls =
                         status === 'invalid'
                           ? 'bg-red-50'
                           : status === 'skip'
-                            ? 'bg-yellow-50'
+                            ? 'bg-blue-50'
                             : status === 'overwrite'
-                              ? 'bg-blue-50'
+                              ? 'bg-yellow-50'
                               : status === 'protected'
                                 ? 'bg-orange-50'
                                 : status === 'duplicate'
@@ -897,18 +990,18 @@ export default function ImportUsers() {
                               </span>
                             )}
                             {status === 'skip' && (
-                              <span className="inline-flex items-center px-2 py-0.5 bg-yellow-100 text-yellow-700 rounded-full text-xs font-medium">
-                                Existing – skip
+                              <span className="inline-flex items-center px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full text-xs font-medium">
+                                Existing – keep details
                               </span>
                             )}
                             {status === 'overwrite' && (
-                              <span className="inline-flex items-center px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full text-xs font-medium">
+                              <span className="inline-flex items-center px-2 py-0.5 bg-yellow-100 text-yellow-700 rounded-full text-xs font-medium">
                                 Existing – overwrite
                               </span>
                             )}
                             {status === 'protected' && (
                               <span className="inline-flex items-center px-2 py-0.5 bg-orange-100 text-orange-700 rounded-full text-xs font-medium">
-                                Protected – cannot overwrite
+                                Staff account – not imported
                               </span>
                             )}
                             {status === 'invalid' && (
@@ -965,7 +1058,7 @@ export default function ImportUsers() {
                   </button>
                   <button
                     onClick={handleImport}
-                    disabled={submitting || newCount + (conflictAction === 'overwrite' ? conflictCount : 0) === 0}
+                    disabled={submitting || newCount + existingCount === 0}
                     className="flex items-center gap-1.5 px-5 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 disabled:opacity-50"
                   >
                     {submitting ? (
@@ -991,11 +1084,17 @@ export default function ImportUsers() {
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold text-gray-900">Import Complete</h3>
-                  <p className="text-sm text-gray-500">
-                    {result.imported} imported · {result.skipped} skipped · {result.skippedInvalid ?? 0} invalid
-                  </p>
+                  <p className="text-sm text-gray-500">{resultSummary}</p>
                 </div>
               </div>
+
+              {result.suspended > 0 && (
+                <div className="mb-6 flex items-start gap-2 bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded-md text-sm">
+                  <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                  {result.suspended === 1 ? '1 student is' : `${result.suspended} students are`} suspended in this
+                  subject and stayed suspended. Re-enable them from the Members list on the subject page.
+                </div>
+              )}
 
               {result.errors?.length > 0 && (
                 <div className="mb-6">

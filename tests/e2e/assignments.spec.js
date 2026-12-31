@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { loginAs, loginAsAdmin } = require('../helpers/auth');
+const { loginAs, loginAsAdmin, logout } = require('../helpers/auth');
 const {
   cleanDatabase,
   createUser,
@@ -48,6 +48,35 @@ test.describe('Assignments', () => {
 
       await expect(page.getByText('Assignment created successfully')).toBeVisible({ timeout: 5000 });
       await expect(page.getByText('Assignment One')).toBeVisible();
+    });
+
+    test('gives an existing manager account an assignment to run', async ({ page }) => {
+      await createUser({ username: 'am-later', email: 'am-later@test.com', role: 'assignment_manager' });
+      const { subject, assignment } = await createHierarchy({
+        subjectName: 'Managed Subject',
+        assignmentName: 'Managed A1',
+      });
+      await page.goto(`/subjects/${subject.id}`);
+
+      await page.getByRole('button', { name: 'Assignment Managers', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Managers — Managed A1' });
+      await dialog.getByRole('checkbox', { name: /am-later/ }).check();
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(page.getByText('Assignment managers updated successfully')).toBeVisible({ timeout: 5000 });
+
+      // The dialog shows the stored list when it is opened again
+      await page.getByRole('button', { name: 'Assignment Managers', exact: true }).click();
+      await expect(dialog.getByRole('checkbox', { name: /am-later/ })).toBeChecked();
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+      // The manager can now reach the subject and run its groups
+      await logout(page);
+      await loginAs(page, 'am-later');
+      await page.goto('/subjects');
+      await page.locator('table tbody tr').filter({ hasText: 'Managed Subject' }).click();
+      await page.locator('table tbody tr').filter({ hasText: 'Managed A1' }).click();
+      await expect(page).toHaveURL(new RegExp(`/assignments/${assignment.id}`));
+      await expect(page.getByRole('button', { name: '+ Create Group' })).toBeVisible();
     });
 
     test('shows an error when creating a duplicate assignment name in the same subject', async ({ page }) => {
@@ -125,6 +154,7 @@ test.describe('Assignments', () => {
       // …but has no create or delete controls (admin only)
       await expect(page.getByRole('button', { name: '+ Create Assignment' })).not.toBeVisible();
       await expect(page.locator('button[aria-label="Delete Assignment"]')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Assignment Managers', exact: true })).toHaveCount(0);
     });
   });
 });

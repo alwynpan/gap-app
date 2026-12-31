@@ -4,7 +4,7 @@ const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { cleanDatabase, createUser, createHierarchy } = require('../helpers/db');
+const { cleanDatabase, createUser, createSubject, createHierarchy, addUserToSubject, query } = require('../helpers/db');
 const { loginAsAdmin } = require('../helpers/auth');
 
 test.describe('Import Users', () => {
@@ -72,7 +72,45 @@ test.describe('Import Users', () => {
     }
   });
 
-  test('preview shows conflict for duplicate username', async ({ page }) => {
+  test('adds students who already have an account and keeps their details', async ({ page }) => {
+    const student = await createUser({
+      username: 'returning',
+      email: 'returning@test.com',
+      firstName: 'Real',
+      lastName: 'Name',
+      studentId: 'S900',
+    });
+    const otherSubject = await createSubject({ name: 'Other Subject' });
+    await addUserToSubject(student.id, otherSubject.id);
+
+    const csvContent = 'username,email,firstName,lastName\nreturning,returning@test.com,Changed,Changed\n';
+    const tmpPath = path.join(os.tmpdir(), `import-returning-${Date.now()}.csv`);
+
+    try {
+      fs.writeFileSync(tmpPath, csvContent, 'utf8');
+      await loginAsAdmin(page);
+      await page.goto('/users/import');
+      await page.locator('input[aria-label="Upload CSV file"]').setInputFiles(tmpPath);
+      await page.getByRole('button', { name: /preview import/i }).click();
+      await page.getByLabel(/target subject/i).selectOption({ label: 'Import Subject' });
+      await page.getByRole('button', { name: /^import$/i }).click();
+
+      await expect(page.getByText('0 imported · 1 existing added · 0 already in subject')).toBeVisible({
+        timeout: 10000,
+      });
+
+      await page.goto('/users');
+      const row = page.locator('table tbody tr').filter({ hasText: 'returning' });
+      await expect(row.getByText('Import Subject')).toBeVisible({ timeout: 10000 });
+      await expect(row.getByText('Other Subject')).toBeVisible();
+      const [stored] = await query('SELECT first_name, last_name, student_id FROM users WHERE id = $1', [student.id]);
+      expect(stored).toEqual({ first_name: 'Real', last_name: 'Name', student_id: 'S900' });
+    } finally {
+      fs.rmSync(tmpPath, { force: true });
+    }
+  });
+
+  test('preview shows an existing account for a duplicate username', async ({ page }) => {
     await createUser({ username: 'dupuser', email: 'dupuser@test.com' });
 
     // Different email to trigger the username conflict path (not an email conflict)
@@ -89,11 +127,9 @@ test.describe('Import Users', () => {
       await expect(page.getByRole('button', { name: /preview import/i })).toBeVisible({ timeout: 10000 });
       await page.getByRole('button', { name: /preview import/i }).click();
 
-      // Default conflictAction is 'skip', so the row should show "Existing – skip"
-      await expect(page.getByText('Existing – skip')).toBeVisible({ timeout: 10000 });
-
-      // The summary badge should indicate 1 conflict
-      await expect(page.getByText(/1 conflict/)).toBeVisible();
+      // By default the existing account keeps its details
+      await expect(page.getByText('Existing – keep details')).toBeVisible({ timeout: 10000 });
+      await expect(page.getByText('1 existing')).toBeVisible();
     } finally {
       fs.rmSync(tmpPath, { force: true });
     }
@@ -116,8 +152,8 @@ test.describe('Import Users', () => {
       await expect(page.getByRole('button', { name: /preview import/i })).toBeVisible({ timeout: 10000 });
       await page.getByRole('button', { name: /preview import/i }).click();
 
-      // Step 3: Preview — default conflict action is "skip", change to "overwrite"
-      await expect(page.getByText('Existing – skip')).toBeVisible({ timeout: 10000 });
+      // Step 3: Preview — existing accounts keep their details by default, change to "overwrite"
+      await expect(page.getByText('Existing – keep details')).toBeVisible({ timeout: 10000 });
       await page.locator('input[type="radio"][value="overwrite"]').check();
       await expect(page.getByText('Existing – overwrite')).toBeVisible({ timeout: 10000 });
 
@@ -130,6 +166,44 @@ test.describe('Import Users', () => {
     } finally {
       fs.rmSync(tmpPath, { force: true });
     }
+  });
+
+  test('overwrite removes saved details missing from the file only after they are confirmed', async ({ page }) => {
+    const student = await createUser({
+      username: 'hasdetails',
+      email: 'hasdetails@test.com',
+      firstName: 'Old',
+      lastName: 'Saved',
+      studentId: 'S900',
+    });
+    const stored = async () =>
+      (await query('SELECT first_name, last_name, student_id FROM users WHERE id = $1', [student.id]))[0];
+    const file = {
+      name: 'missing-details.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('username,email,firstName\nhasdetails,hasdetails@test.com,New\n'),
+    };
+    const overwrite = async ({ confirmRemoval }) => {
+      await page.goto('/users/import');
+      await page.locator('input[aria-label="Upload CSV file"]').setInputFiles(file);
+      await page.getByRole('button', { name: /preview import/i }).click();
+      await page.getByLabel(/target subject/i).selectOption({ label: 'Import Subject' });
+      await page.getByRole('radio', { name: /overwrite/i }).check();
+      if (confirmRemoval) {
+        await page.getByRole('checkbox', { name: /replace student ids/i }).check();
+        await expect(page.getByText(/1 student has no ID in this file/)).toBeVisible();
+        await page.getByRole('checkbox', { name: /clear names missing from the file/i }).check();
+        await expect(page.getByText(/1 student has a name missing in this file/)).toBeVisible();
+      }
+      await page.getByRole('button', { name: /^import$/i }).click();
+      await expect(page.getByText('Import Complete')).toBeVisible({ timeout: 10000 });
+    };
+
+    await loginAsAdmin(page);
+    await overwrite({ confirmRemoval: false });
+    expect(await stored()).toEqual({ first_name: 'New', last_name: 'Saved', student_id: 'S900' });
+    await overwrite({ confirmRemoval: true });
+    expect(await stored()).toEqual({ first_name: 'New', last_name: '-', student_id: null });
   });
 
   test('preview shows invalid for rows with missing required fields', async ({ page }) => {

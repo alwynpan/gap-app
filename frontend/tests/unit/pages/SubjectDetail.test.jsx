@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Routes, Route } from 'react-router-dom';
 import api from '@/utils/api';
@@ -379,6 +379,45 @@ describe('SubjectDetail page', () => {
   });
 
   // ── Navigation ─────────────────────────────────────────────────────────
+  describe('Assignment managers', () => {
+    const ALICE = {
+      id: 'am-1',
+      username: 'alice',
+      first_name: 'Alice',
+      last_name: 'Lee',
+      role_name: 'assignment_manager',
+    };
+
+    it('lets an admin choose the managers of an assignment without leaving the page', async () => {
+      const user = userEvent.setup();
+      const subjectResponse = { data: { subject: makeSubject(), assignments: [makeAssignment()] } };
+      api.get.mockImplementation((url) => {
+        if (url.endsWith(`/assignments/${ASSIGNMENT_ID}/managers`)) {
+          return Promise.resolve({ data: { managers: [] } });
+        }
+        return Promise.resolve(url.endsWith('/users') ? { data: { users: [ALICE] } } : subjectResponse);
+      });
+      api.put.mockResolvedValue({ data: {} });
+      renderPage();
+
+      await user.click(await screen.findByRole('button', { name: 'Assignment Managers' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Managers — Assignment 1' });
+      await user.click(await within(dialog).findByRole('checkbox', { name: /alice/i }));
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+      expect(await screen.findByText('Assignment managers updated successfully')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('does not offer it to assignment managers', async () => {
+      useAuth.mockReturnValue({ isAdmin: false, isAssignmentManager: true });
+      await setupPage();
+      expect(screen.getByText('Assignment 1')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Assignment Managers' })).not.toBeInTheDocument();
+    });
+  });
+
   describe('Row navigation', () => {
     it('navigates to the assignment groups page when a row is clicked', async () => {
       const user = userEvent.setup();
