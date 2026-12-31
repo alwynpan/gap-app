@@ -31,16 +31,16 @@ including admins.
 
 ## Roles overview
 
-| Role                | What they can do                                                                                                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Admin**           | Everything — full control over subjects, assignments, groups, users, enrolments, membership suspension, and system config                                                                                                 |
-| **Subject Manager** | Scoped to the subjects they manage: create/edit/delete groups and assign members to groups in every assignment of those subjects; lock group joining; manage members (create, add by email, suspend/enable, setup emails) |
-| **User** (student)  | View their own profile and enrolled subjects; self-join or leave one group per assignment (when joining is unlocked)                                                                                                      |
+| Role                | What they can do                                                                                                                                                                                                                               |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Admin**           | Everything — full control over subjects, assignments, groups, users, enrolments, membership suspension, and system config                                                                                                                      |
+| **Subject Manager** | Scoped to the subjects they manage: create and delete assignments; create/edit/delete groups and assign members to groups in every assignment; lock group joining; manage members (create, add by email, suspend/enable, remove, setup emails) |
+| **User** (student)  | View their own profile and enrolled subjects; self-join or leave one group per assignment (when joining is unlocked)                                                                                                                           |
 
-> **Subject Manager scoping:** an Admin links each SM to one or more subjects. An SM manages the groups of **every
-> assignment** in those subjects, including assignments that are added later. The **Members** section on the subject
-> page lets them create users, suspend or re-enable memberships, assign groups, and send setup emails. The global
-> **Users** page is Admin-only, and subjects and assignments themselves are Admin-only.
+> **Subject Manager scoping:** an Admin links each SM to one or more subjects. An SM creates and deletes the assignments
+> of those subjects, and manages the groups of **every assignment** in them. The **Members** section on the subject page
+> lets them create users, suspend, re-enable or remove members, assign groups, and send setup emails. Only Admins can
+> create or delete subjects, choose managers, and use the global **Users** page.
 
 ---
 
@@ -173,7 +173,7 @@ Setting up a new teaching period follows this order:
    user→group mappings per assignment.
 
 Optionally, create **Subject Manager** accounts and give them subjects to manage (see
-[Choosing the managers of a subject](#choosing-the-managers-of-a-subject-admin-only)) — they can then run steps 3–5 for
+[Choosing the managers of a subject](#choosing-the-managers-of-a-subject-admin-only)) — they can then do steps 2–5 for
 their subjects.
 
 ---
@@ -194,7 +194,7 @@ groups.
 2. Enter the subject name (must be unique).
 3. Click **Create**.
 
-#### Creating an assignment (Admin only)
+#### Creating an assignment
 
 1. Open the subject.
 2. Click **+ Create Assignment**.
@@ -214,7 +214,9 @@ Users page first. If no account is selected, only Admins can manage the subject.
 When the role of a Subject Manager changes, their subjects are cleared. If they become a Subject Manager again later,
 select their subjects again.
 
-#### Deleting a subject or assignment (Admin only) — typed confirmation
+#### Deleting a subject or assignment — typed confirmation
+
+Only Admins can delete a subject. Admins and the managers of the subject can delete an assignment.
 
 Deleting a subject or assignment is destructive: deleting a **subject** permanently removes all of its assignments,
 their groups, and every group membership within them; deleting an **assignment** removes its groups and memberships.
@@ -289,9 +291,9 @@ Where you manage users depends on your role:
 - **Admins** use the global **Users** page (Administration panel → **Users**). The Users page and the user import wizard
   are **Admin-only**.
 - **Subject Managers** manage members inside a subject: open **Subjects** → the subject → the **Members** section. It
-  lists the subject's members and offers **Suspend/Enable**, **Assign Group**, **Create User**, and **Send Setup Email**
-  actions for subjects the SM manages. Admins see the same section, plus an **Add Existing User** button to choose an
-  existing account from a list.
+  lists the subject's members and offers **Suspend/Enable**, **Assign Group**, **Remove from Subject**, **Create User**,
+  and **Send Setup Email** actions for subjects the SM manages. Admins see the same section, plus an **Add Existing
+  User** button to choose an existing account from a list.
 
 If you use **Create User** in the Members section and the email already belongs to a student, the page shows whose
 account it is and asks if you want to add that student to the subject. Click **Add to subject** to confirm. The account
@@ -390,6 +392,16 @@ only.
 While suspended, the member no longer sees the subject on their own dashboard, cannot join or be placed in its groups,
 and is treated as a non-member by every access check. Staff still see them in the subject's member list with a
 **Suspended** badge, and Admins see the enrolment struck through as **(suspended)** on the Users page.
+
+#### Removing a student from a subject
+
+This is available to Admins and to SMs who manage the subject.
+
+1. Open **Subjects** → the subject → **Members** section.
+2. Click the **Remove from Subject** icon on the student's row and confirm.
+
+The student loses access to the subject and their groups in it. The account and the student's other subjects do not
+change. If you add the student again, their groups are not restored.
 
 #### Deleting users
 
@@ -537,8 +549,8 @@ Use the lock when you want to freeze assignments after a deadline (e.g. after gr
 
 ### Subjects, assignments, and enrolments
 
-Creating, renaming, and deleting subjects and assignments, choosing users to enrol from the list of all users, removing
-users from subjects, and choosing the managers of a subject are all Admin-only operations.
+Creating and deleting subjects, choosing users to enrol from the list of all users, removing staff from subjects, and
+choosing the managers of a subject are all Admin-only operations.
 
 ### Changing a user's role
 

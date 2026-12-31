@@ -1,6 +1,16 @@
 const pool = require('../db/pool');
 const Role = require('./Role');
 
+/** Locks the role, so a promotion cannot commit between this check and the change. */
+async function assertNotStaff(client, userId, message) {
+  const roleName = await Role.lockUserRole(client, userId);
+  if (roleName !== null && roleName !== 'user') {
+    const err = new Error(message);
+    err.statusCode = 403;
+    throw err;
+  }
+}
+
 /**
  * Lock the users and check that each one is a subject manager. Call it before
  * touching the manager rows, which is the order a user deletion takes.
@@ -217,14 +227,19 @@ class Subject {
    * subject's assignments, in a single transaction (prevents orphaned
    * user_groups rows for a subject the user no longer belongs to).
    *
+   * @param {{ regularUsersOnly?: boolean }} options - refuse staff, for subject-manager callers.
    * @returns {Promise<boolean>} true if a subject membership was removed.
    */
-  static async removeUser(subjectId, userId) {
+  static async removeUser(subjectId, userId, { regularUsersOnly = false } = {}) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
 
-      // Lock the membership row first — the same order UserGroup.assignUserToGroup
+      if (regularUsersOnly) {
+        await assertNotStaff(client, userId, 'Only admins can remove staff members');
+      }
+
+      // Lock the membership row before the cleanup — the same order UserGroup.assignUserToGroup
       // uses — so a concurrent placement cannot slip a group row in after the
       // cleanup below and outlive the membership.
       await client.query('SELECT 1 FROM user_subjects WHERE subject_id = $1 AND user_id = $2 FOR UPDATE', [
@@ -270,12 +285,7 @@ class Subject {
       await client.query('BEGIN');
 
       if (regularUsersOnly) {
-        const roleName = await Role.lockUserRole(client, userId);
-        if (roleName !== null && roleName !== 'user') {
-          const err = new Error('Only admins can suspend or enable staff members');
-          err.statusCode = 403;
-          throw err;
-        }
+        await assertNotStaff(client, userId, 'Only admins can suspend or enable staff members');
       }
 
       // Same lock order as removeUser and UserGroup.assignUserToGroup, so a

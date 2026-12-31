@@ -161,7 +161,7 @@ async function subjectsRoutes(fastify, _options) {
     }
   );
 
-  // Update subject (admin only)
+  // Update subject (admin, or a manager of the subject)
   fastify.put(
     '/subjects/:id',
     {
@@ -169,7 +169,7 @@ async function subjectsRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.requireAdmin(request, reply);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -180,6 +180,11 @@ async function subjectsRoutes(fastify, _options) {
         const subjectId = request.params.id;
         if (!validateUUID(subjectId)) {
           return reply.code(400).send({ error: 'Invalid subject ID' });
+        }
+
+        const allowed = await fastify.assertManagesSubject(request, reply, subjectId);
+        if (!allowed) {
+          return reply;
         }
 
         const { data: body, error: validationError } = parseBody(updateSubjectSchema, request.body);
@@ -427,8 +432,8 @@ async function subjectsRoutes(fastify, _options) {
     }
   );
 
-  // Remove user from subject (admin only) — model transactionally removes the
-  // user's group memberships within the subject
+  // Remove user from subject (admin, or a manager of the subject). The model also
+  // removes the user's group memberships within the subject.
   fastify.delete(
     '/subjects/:id/users/:userId',
     {
@@ -436,7 +441,7 @@ async function subjectsRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.requireAdmin(request, reply);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -453,18 +458,28 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(400).send({ error: 'Invalid user ID' });
         }
 
+        const allowed = await fastify.assertManagesSubject(request, reply, subjectId);
+        if (!allowed) {
+          return reply;
+        }
+
         const subject = await Subject.findById(subjectId);
         if (!subject) {
           return reply.code(404).send({ error: 'Subject not found' });
         }
 
-        const removed = await Subject.removeUser(subjectId, userId);
+        const removed = await Subject.removeUser(subjectId, userId, {
+          regularUsersOnly: request.user.role !== 'admin',
+        });
         if (!removed) {
           return reply.code(404).send({ error: 'User is not a member of this subject' });
         }
 
         return reply.send({ message: 'User removed from subject' });
       } catch (error) {
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
         logger.error('Remove subject user error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to remove user from subject' });
       }

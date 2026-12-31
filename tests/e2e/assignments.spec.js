@@ -6,8 +6,8 @@ const {
   cleanDatabase,
   createUser,
   createSubject,
-  createAssignment,
   createHierarchy,
+  addUserToSubject,
   assignManager,
 } = require('../helpers/db');
 
@@ -137,24 +137,45 @@ test.describe('Assignments', () => {
   });
 
   test.describe('Subject manager', () => {
-    test('cannot create or delete assignments in a managed subject', async ({ page }) => {
+    test('creates and deletes an assignment in a managed subject', async ({ page }) => {
       const am = await createUser({ username: 'am-assign', email: 'am-assign@test.com', role: 'subject_manager' });
-      const { subject } = await createHierarchy({
-        subjectName: 'SM Subject',
-        assignmentName: 'SM Assignment',
-      });
-      await createAssignment({ subjectId: subject.id, name: 'Other Assignment' });
+      const { subject } = await createHierarchy({ subjectName: 'SM Subject', assignmentName: 'SM Assignment' });
       await assignManager(am.id, subject.id);
 
       await loginAs(page, 'am-assign');
       await page.goto(`/subjects/${subject.id}`);
-
-      // The SM can view the subject's assignments…
       await expect(page.getByText('SM Assignment')).toBeVisible();
-      // …but has no create or delete controls (admin only)
-      await expect(page.getByRole('button', { name: '+ Create Assignment' })).not.toBeVisible();
-      await expect(page.locator('button[aria-label="Delete Assignment"]')).toHaveCount(0);
+      // Only admins choose the managers
       await expect(page.getByRole('button', { name: 'Managers', exact: true })).toHaveCount(0);
+
+      await page.getByRole('button', { name: '+ Create Assignment' }).click();
+      await page.getByPlaceholder('Enter assignment name').fill('Made By Manager');
+      await page.getByRole('button', { name: /^create$/i }).click();
+      await expect(page.getByText('Assignment created successfully')).toBeVisible({ timeout: 5000 });
+
+      const row = page.locator('table tbody tr').filter({ hasText: 'Made By Manager' });
+      await row.getByRole('button', { name: 'Delete Assignment' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('textbox').fill('Made By Manager');
+      await dialog.getByRole('button', { name: 'Continue' }).click();
+      await dialog.getByRole('textbox').fill('delete');
+      await dialog.getByRole('button', { name: /delete/i }).click();
+
+      await expect(row).toHaveCount(0);
+      await expect(page.getByText('SM Assignment')).toBeVisible();
+    });
+
+    test('cannot create or delete assignments in a subject they only belong to', async ({ page }) => {
+      const am = await createUser({ username: 'am-assign', email: 'am-assign@test.com', role: 'subject_manager' });
+      const { subject } = await createHierarchy({ subjectName: 'Joined Subject', assignmentName: 'Joined A1' });
+      await addUserToSubject(am.id, subject.id);
+
+      await loginAs(page, 'am-assign');
+      await page.goto(`/subjects/${subject.id}`);
+
+      await expect(page.getByText('Joined A1')).toBeVisible();
+      await expect(page.getByRole('button', { name: '+ Create Assignment' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Delete Assignment' })).toHaveCount(0);
     });
   });
 });

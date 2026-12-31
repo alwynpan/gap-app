@@ -335,8 +335,8 @@ Create a subject.
 
 Rename a subject.
 
-| Access | Admin |
-| ------ | ----- |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Request body**
 
@@ -354,6 +354,7 @@ Rename a subject.
 
 | Code | Reason                                  |
 | ---- | --------------------------------------- |
+| 403  | SM does not manage the subject          |
 | 404  | Subject not found                       |
 | 409  | A subject with this name already exists |
 
@@ -471,8 +472,8 @@ placement is rejected with `User is not an active member of this subject`. Staff
 Remove a user from a subject. Also removes the user's group memberships within that subject (transactionally). The user
 account itself is not deleted.
 
-| Access | Admin |
-| ------ | ----- |
+| Access | Admin, or an SM who manages the subject (regular users only) |
+| ------ | ------------------------------------------------------------ |
 
 **Response `200`**
 
@@ -482,9 +483,10 @@ account itself is not deleted.
 
 **Errors**
 
-| Code | Reason                                |
-| ---- | ------------------------------------- |
-| 404  | Subject not found / user not a member |
+| Code | Reason                                                                        |
+| ---- | ----------------------------------------------------------------------------- |
+| 403  | SM does not manage the subject / an SM tried to remove an admin or another SM |
+| 404  | Subject not found / user not a member                                         |
 
 ---
 
@@ -575,8 +577,8 @@ Get a single assignment.
 
 Create an assignment within a subject. Assignment names are unique per subject.
 
-| Access | Admin |
-| ------ | ----- |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Request body**
 
@@ -594,6 +596,7 @@ Create an assignment within a subject. Assignment names are unique per subject.
 
 | Code | Reason                                                      |
 | ---- | ----------------------------------------------------------- |
+| 403  | SM does not manage the subject                              |
 | 404  | Subject not found                                           |
 | 409  | An assignment with this name already exists in this subject |
 
@@ -603,8 +606,8 @@ Create an assignment within a subject. Assignment names are unique per subject.
 
 Rename an assignment.
 
-| Access | Admin |
-| ------ | ----- |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Request body**
 
@@ -618,6 +621,14 @@ Rename an assignment.
 { "message": "Assignment updated successfully", "assignment": { ... } }
 ```
 
+**Errors**
+
+| Code | Reason                                                      |
+| ---- | ----------------------------------------------------------- |
+| 403  | SM does not manage the subject                              |
+| 404  | Assignment not found                                        |
+| 409  | An assignment with this name already exists in this subject |
+
 ---
 
 ### `DELETE /api/assignments/:id`
@@ -625,14 +636,21 @@ Rename an assignment.
 Delete an assignment. **Cascades**: all of the assignment's groups and group memberships are deleted. User accounts are
 never deleted.
 
-| Access | Admin |
-| ------ | ----- |
+| Access | Admin, or an SM who manages the subject |
+| ------ | --------------------------------------- |
 
 **Response `200`**
 
 ```json
 { "message": "Assignment deleted successfully" }
 ```
+
+**Errors**
+
+| Code | Reason                         |
+| ---- | ------------------------------ |
+| 403  | SM does not manage the subject |
+| 404  | Assignment not found           |
 
 ---
 

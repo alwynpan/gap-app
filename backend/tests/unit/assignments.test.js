@@ -40,7 +40,6 @@ describe('Assignments Routes', () => {
     post: jest.fn(),
     put: jest.fn(),
     delete: jest.fn(),
-    checkRole: jest.fn().mockResolvedValue(options.checkRoleResult ?? true),
     requireAdmin: jest.fn().mockResolvedValue(options.requireAdminResult ?? true),
     requireSubjectManager: jest.fn().mockResolvedValue(options.requireSubjectManagerResult ?? true),
     assertManagesSubject: jest.fn().mockResolvedValue(options.assertManagesResult ?? true),
@@ -263,11 +262,11 @@ describe('Assignments Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('returns reply when requireAdmin fails in preHandler', async () => {
-      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
+    it('returns reply when requireSubjectManager fails in preHandler', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ requireSubjectManagerResult: false });
       const request = { user: { id: USER_ID, role: 'subject_manager' } };
       const result = await handlers['/assignments_post_pre'](request, mockReply);
-      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
     });
 
@@ -331,11 +330,11 @@ describe('Assignments Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('returns reply when requireAdmin fails in preHandler', async () => {
-      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
+    it('returns reply when requireSubjectManager fails in preHandler', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ requireSubjectManagerResult: false });
       const request = { user: { id: USER_ID, role: 'user' } };
       const result = await handlers['/assignments/:id_put_pre'](request, mockReply);
-      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
     });
 
@@ -401,11 +400,11 @@ describe('Assignments Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('returns reply when requireAdmin fails in preHandler', async () => {
-      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
+    it('returns reply when requireSubjectManager fails in preHandler', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ requireSubjectManagerResult: false });
       const request = { user: { id: USER_ID, role: 'subject_manager' } };
       const result = await handlers['/assignments/:id_delete_pre'](request, mockReply);
-      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
     });
 

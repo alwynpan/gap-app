@@ -174,15 +174,17 @@ function SubjectDetailContent() {
               <h2 className="text-2xl font-bold text-gray-900">{subject?.name}</h2>
               <p className="text-gray-600 mt-1">Assignments in this subject</p>
             </div>
-            {isAdmin && (
+            {canManage && (
               <div className="flex flex-wrap justify-end gap-3">
-                <button
-                  onClick={() => setShowManagersModal(true)}
-                  className="px-4 py-2 flex items-center gap-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors"
-                >
-                  <UserCog className="h-4 w-4" aria-hidden="true" />
-                  Managers
-                </button>
+                {isAdmin && (
+                  <button
+                    onClick={() => setShowManagersModal(true)}
+                    className="px-4 py-2 flex items-center gap-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors"
+                  >
+                    <UserCog className="h-4 w-4" aria-hidden="true" />
+                    Managers
+                  </button>
+                )}
                 <button
                   onClick={() => setShowCreateModal(true)}
                   className="px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 transition-colors"
@@ -254,7 +256,7 @@ function SubjectDetailContent() {
                         {new Date(assignment.created_at).toLocaleDateString()}
                       </td>
                       <td className="px-4 py-4">
-                        {isAdmin && (
+                        {canManage && (
                           <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                             <IconBtn
                               label="Delete Assignment"

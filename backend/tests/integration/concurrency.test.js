@@ -156,7 +156,10 @@ describe('Concurrent group placement', () => {
     expect(await seatsTaken(group.id)).toBe(2);
   });
 
-  describe('when a placement races a suspension of the same member', () => {
+  describe.each([
+    ['a suspension', (subjectId, userId) => Subject.setMemberEnabled(subjectId, userId, false)],
+    ['a removal', (subjectId, userId) => Subject.removeUser(subjectId, userId, { regularUsersOnly: true })],
+  ])('when a placement races %s of the same member', (_name, endMembership) => {
     let group;
     let victim;
 
@@ -167,33 +170,33 @@ describe('Concurrent group placement', () => {
     });
 
     const place = () => UserGroup.assignUserToGroup(victim.id, group.id);
-    const suspend = () => Subject.setMemberEnabled(subject.id, victim.id, false);
+    const end = () => endMembership(subject.id, victim.id);
     const race = (contenders) =>
       raceOnLock(
         'SELECT 1 FROM user_subjects WHERE user_id = $1 AND subject_id = $2 FOR UPDATE',
         [victim.id, subject.id],
         contenders
       );
-    const expectSuspendedWithoutSeat = async () => {
+    const expectNoMembershipOrSeat = async () => {
       expect(await Subject.isMember(subject.id, victim.id)).toBe(false);
       expect(await seatsTaken(group.id)).toBe(0);
     };
 
-    it('refuses the placement when the suspension commits first', async () => {
-      const [suspension, placement] = await race([suspend, place]);
+    it('refuses the placement when it commits first', async () => {
+      const [ending, placement] = await race([end, place]);
 
-      expect(suspension).toEqual({ ok: true, value: true });
+      expect(ending).toEqual({ ok: true, value: true });
       expect(placement.ok).toBe(false);
       expect(placement.err.statusCode).toBe(403);
-      await expectSuspendedWithoutSeat();
+      await expectNoMembershipOrSeat();
     });
 
     it('removes the new seat when the placement commits first', async () => {
-      const [placement, suspension] = await race([place, suspend]);
+      const [placement, ending] = await race([place, end]);
 
       expect(placement.ok).toBe(true);
-      expect(suspension).toEqual({ ok: true, value: true });
-      await expectSuspendedWithoutSeat();
+      expect(ending).toEqual({ ok: true, value: true });
+      await expectNoMembershipOrSeat();
     });
   });
 
@@ -213,6 +216,7 @@ describe('Concurrent group placement', () => {
     const place = () => UserGroup.assignUserToGroup(student.id, group.id);
     const promote = () => User.update(student.id, { roleId: managerRoleId });
     const suspendAsManager = () => Subject.setMemberEnabled(subject.id, student.id, false, { regularUsersOnly: true });
+    const removeAsManager = () => Subject.removeUser(subject.id, student.id, { regularUsersOnly: true });
     const race = (contenders) => raceOnLock('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [student.id], contenders);
 
     it('refuses the placement when the promotion commits first', async () => {
@@ -230,6 +234,23 @@ describe('Concurrent group placement', () => {
       expect(placement.ok).toBe(true);
       expect(promotion.ok).toBe(true);
       expect(await seatsTaken(group.id)).toBe(0);
+    });
+
+    it('refuses a removal by a manager when the promotion commits first', async () => {
+      const [promotion, removal] = await race([promote, removeAsManager]);
+
+      expect(promotion.ok).toBe(true);
+      expect(removal.ok).toBe(false);
+      expect(removal.err.statusCode).toBe(403);
+      expect(await Subject.isMember(subject.id, student.id)).toBe(true);
+    });
+
+    it('allows a removal by a manager that commits before the promotion', async () => {
+      const [removal, promotion] = await race([removeAsManager, promote]);
+
+      expect(removal).toEqual({ ok: true, value: true });
+      expect(promotion.ok).toBe(true);
+      expect(await Subject.isMember(subject.id, student.id)).toBe(false);
     });
 
     it('refuses a suspension by a manager when the promotion commits first', async () => {

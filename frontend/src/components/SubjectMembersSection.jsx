@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import api from '@/utils/api';
-import { UserPlus, Mail, Ban, RotateCcw } from 'lucide-react';
+import { UserPlus, UserMinus, Mail, Ban, RotateCcw } from 'lucide-react';
 import IconBtn from './IconBtn.jsx';
 import AssignGroupModal from './AssignGroupModal.jsx';
 import { parseBody, createUserSchema } from '../utils/schemas.js';
@@ -14,9 +14,9 @@ const SUSPEND_WARNING =
 
 /**
  * "Members" section for the subject detail page.
- * Lists the subject's members with per-subject suspension controls, group
- * assignment, setup emails, and (for managers) user creation. Admins can also
- * enrol existing users. All actions are gated by `canManage` (admin or a manager
+ * Lists the subject's members with per-subject suspension controls, removal,
+ * group assignment, setup emails, and user creation. Admins can also enrol
+ * existing users. All actions are gated by `canManage` (admin or a manager
  * of this subject).
  */
 function SubjectMembersSection({ subject, isAdmin, canManage }) {
@@ -30,6 +30,10 @@ function SubjectMembersSection({ subject, isAdmin, canManage }) {
   // Suspend confirmation modal — holds the member to suspend
   const [suspendModal, setSuspendModal] = useState(null);
   const [suspending, setSuspending] = useState(false);
+
+  // Remove confirmation modal — holds the member to remove
+  const [removeModal, setRemoveModal] = useState(null);
+  const [removing, setRemoving] = useState(false);
 
   // Assign group modal — holds the member to assign
   const [assignModalUser, setAssignModalUser] = useState(null);
@@ -110,6 +114,27 @@ function SubjectMembersSection({ subject, isAdmin, canManage }) {
       fetchMembers();
     } catch (err) {
       showError(err.response?.data?.error || 'Failed to enable member');
+    }
+  };
+
+  const handleRemoveConfirmed = async () => {
+    setRemoving(true);
+    try {
+      await api.delete(`${API_BASE}/subjects/${subject.id}/users/${removeModal.id}`);
+      showSuccess('Member removed from subject');
+      fetchMembers();
+    } catch (err) {
+      showError(err.response?.data?.error || 'Failed to remove member');
+    } finally {
+      setRemoving(false);
+      setRemoveModal(null);
+    }
+  };
+
+  // Stays open during a request, so a late reply cannot close another member's dialog
+  const closeRemoveModal = () => {
+    if (!removing) {
+      setRemoveModal(null);
     }
   };
 
@@ -360,6 +385,13 @@ function SubjectMembersSection({ subject, isAdmin, canManage }) {
             <Mail className="h-4 w-4" />
           </IconBtn>
         )}
+        <IconBtn
+          label="Remove from Subject"
+          onClick={() => setRemoveModal(member)}
+          className="text-gray-500 hover:text-red-600 hover:bg-red-50"
+        >
+          <UserMinus className="h-4 w-4" />
+        </IconBtn>
       </div>
     );
   };
@@ -389,19 +421,19 @@ function SubjectMembersSection({ subject, isAdmin, canManage }) {
         <table className="w-full min-w-[680px] divide-y divide-gray-200 table-fixed">
           <thead className="bg-gray-50">
             <tr>
-              <th className="w-[22%] px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className="w-[19%] px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 Name
               </th>
-              <th className="w-[20%] px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className="w-[19%] px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 Username
               </th>
-              <th className="w-[26%] px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className="w-[24%] px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 Email
               </th>
               <th className="w-[16%] px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 Status
               </th>
-              <th className="w-[16%] px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className="w-[22%] px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 Actions
               </th>
             </tr>
@@ -510,6 +542,34 @@ function SubjectMembersSection({ subject, isAdmin, canManage }) {
               className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {suspending ? 'Suspending...' : 'Suspend'}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* Remove Confirmation Modal */}
+      {removeModal && (
+        <Modal title={`Remove ${removeModal.username}?`} onClose={closeRemoveModal} closeOnBackdrop={false}>
+          <p className="mb-4 text-sm text-gray-700">
+            {`${removeModal.first_name || ''} ${removeModal.last_name || ''}`.trim()} will be removed from{' '}
+            {subject.name} and from their groups in this subject. The account is not deleted.
+          </p>
+          <div className="flex justify-end space-x-3">
+            <button
+              type="button"
+              onClick={closeRemoveModal}
+              disabled={removing}
+              className="px-4 py-2 text-gray-700 hover:text-gray-900 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleRemoveConfirmed}
+              disabled={removing}
+              className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {removing ? 'Removing...' : 'Remove'}
             </button>
           </div>
         </Modal>

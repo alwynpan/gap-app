@@ -251,16 +251,33 @@ describe('POST /api/assignments', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it('returns 403 for SM and regular user', async () => {
-    for (const token of [amToken, userToken]) {
-      const res = await app.inject({
+  it('SM creates an assignment in a subject they manage, and nowhere else', async () => {
+    const other = await createSubject({ name: 'NotTheirs' });
+    await assignManager(am1.id, subject.id);
+    const create = (subjectId) =>
+      app.inject({
         method: 'POST',
         url: '/api/assignments',
-        headers: { authorization: `Bearer ${token}` },
-        payload: { subjectId: subject.id, name: 'Forbidden' },
+        headers: { authorization: `Bearer ${amToken}` },
+        payload: { subjectId, name: 'FromManager' },
       });
-      expect(res.statusCode).toBe(403);
-    }
+
+    expect((await create(subject.id)).statusCode).toBe(201);
+    expect((await create(other.id)).statusCode).toBe(403);
+
+    const { rows } = await getPool().query("SELECT subject_id FROM assignments WHERE name = 'FromManager'");
+    expect(rows).toEqual([{ subject_id: subject.id }]);
+  });
+
+  it('returns 403 for regular user, even a member', async () => {
+    await addUserToSubject(user1.id, subject.id);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/assignments',
+      headers: { authorization: `Bearer ${userToken}` },
+      payload: { subjectId: subject.id, name: 'Forbidden' },
+    });
+    expect(res.statusCode).toBe(403);
   });
 });
 
@@ -309,16 +326,33 @@ describe('PUT /api/assignments/:id', () => {
     expect(bad.statusCode).toBe(400);
   });
 
-  it('returns 403 for SM', async () => {
-    const a = await createAssignment({ subjectId: subject.id, name: 'AMPutA' });
+  it('SM renames an assignment of a subject they manage, and no other', async () => {
+    const other = await createSubject({ name: 'NotTheirs' });
+    const theirs = await createAssignment({ subjectId: subject.id, name: 'Theirs' });
+    const foreign = await createAssignment({ subjectId: other.id, name: 'Foreign' });
     await assignManager(am1.id, subject.id);
-    const res = await app.inject({
-      method: 'PUT',
-      url: `/api/assignments/${a.id}`,
-      headers: { authorization: `Bearer ${amToken}` },
-      payload: { name: 'Hacked' },
-    });
-    expect(res.statusCode).toBe(403);
+    const rename = (id, token) =>
+      app.inject({
+        method: 'PUT',
+        url: `/api/assignments/${id}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { name: 'Renamed' },
+      });
+
+    expect((await rename(theirs.id, amToken)).statusCode).toBe(200);
+    expect((await rename(foreign.id, amToken)).statusCode).toBe(403);
+    expect((await rename(foreign.id, userToken)).statusCode).toBe(403);
+
+    const { rows } = await getPool().query('SELECT id, name FROM assignments WHERE id = ANY($1)', [
+      [theirs.id, foreign.id],
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { id: theirs.id, name: 'Renamed' },
+        { id: foreign.id, name: 'Foreign' },
+      ])
+    );
   });
 });
 
@@ -351,22 +385,33 @@ describe('DELETE /api/assignments/:id', () => {
     expect(enrolment.rows[0].c).toBe(1);
   });
 
-  it('returns 404 for unknown assignment and 403 for non-admin', async () => {
-    const missing = await app.inject({
+  it('returns 404 for unknown assignment', async () => {
+    const res = await app.inject({
       method: 'DELETE',
       url: '/api/assignments/00000000-0000-0000-0000-000000000000',
       headers: { authorization: `Bearer ${adminToken}` },
     });
-    expect(missing.statusCode).toBe(404);
+    expect(res.statusCode).toBe(404);
+  });
 
-    const a = await createAssignment({ subjectId: subject.id, name: 'ProtectedA' });
+  it('SM deletes an assignment of a subject they manage, and no other', async () => {
+    const other = await createSubject({ name: 'NotTheirs' });
+    const theirs = await createAssignment({ subjectId: subject.id, name: 'Theirs' });
+    const foreign = await createAssignment({ subjectId: other.id, name: 'Foreign' });
     await assignManager(am1.id, subject.id);
-    const amRes = await app.inject({
-      method: 'DELETE',
-      url: `/api/assignments/${a.id}`,
-      headers: { authorization: `Bearer ${amToken}` },
-    });
-    expect(amRes.statusCode).toBe(403);
+    const remove = (id, token) =>
+      app.inject({
+        method: 'DELETE',
+        url: `/api/assignments/${id}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+    expect((await remove(foreign.id, amToken)).statusCode).toBe(403);
+    expect((await remove(theirs.id, userToken)).statusCode).toBe(403);
+    expect((await remove(theirs.id, amToken)).statusCode).toBe(200);
+
+    const { rows } = await getPool().query('SELECT name FROM assignments');
+    expect(rows).toEqual([{ name: 'Foreign' }]);
   });
 });
 

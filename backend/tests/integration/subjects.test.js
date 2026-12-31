@@ -330,15 +330,25 @@ describe('PUT /api/subjects/:id', () => {
     expect(res.statusCode).toBe(404);
   });
 
-  it('returns 403 for subject manager', async () => {
-    const s = await createSubject({ name: 'AMUpdateSubject' });
-    const res = await app.inject({
-      method: 'PUT',
-      url: `/api/subjects/${s.id}`,
-      headers: { authorization: `Bearer ${amToken}` },
-      payload: { name: 'Hacked' },
-    });
-    expect(res.statusCode).toBe(403);
+  it('SM renames a subject they manage, and no other', async () => {
+    const theirs = await createSubject({ name: 'Theirs' });
+    const foreign = await createSubject({ name: 'Foreign' });
+    await assignManager(am1.id, theirs.id);
+    await addUserToSubject(user1.id, theirs.id);
+    const rename = (id, token) =>
+      app.inject({
+        method: 'PUT',
+        url: `/api/subjects/${id}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { name: 'Renamed' },
+      });
+
+    expect((await rename(foreign.id, amToken)).statusCode).toBe(403);
+    expect((await rename(theirs.id, userToken)).statusCode).toBe(403);
+    expect((await rename(theirs.id, amToken)).statusCode).toBe(200);
+
+    const { rows } = await getPool().query('SELECT name FROM subjects ORDER BY name');
+    expect(rows).toEqual([{ name: 'Foreign' }, { name: 'Renamed' }]);
   });
 });
 
@@ -945,15 +955,67 @@ describe('DELETE /api/subjects/:id/users/:userId', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it('returns 403 for subject manager', async () => {
-    const s = await createSubject({ name: 'AMRemoveSubject' });
-    await addUserToSubject(user1.id, s.id);
-    const res = await app.inject({
-      method: 'DELETE',
-      url: `/api/subjects/${s.id}/users/${user1.id}`,
-      headers: { authorization: `Bearer ${amToken}` },
+  describe('as a subject manager', () => {
+    let theirs;
+    const remove = (subjectId, userId, token = amToken) =>
+      app.inject({
+        method: 'DELETE',
+        url: `/api/subjects/${subjectId}/users/${userId}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+    const isEnrolled = async (subjectId, userId) => {
+      const { rows } = await getPool().query('SELECT 1 FROM user_subjects WHERE subject_id = $1 AND user_id = $2', [
+        subjectId,
+        userId,
+      ]);
+      return rows.length === 1;
+    };
+
+    beforeEach(async () => {
+      theirs = await createSubject({ name: 'Theirs' });
+      await assignManager(am1.id, theirs.id);
+      await addUserToSubject(user1.id, theirs.id);
     });
-    expect(res.statusCode).toBe(403);
+
+    it('removes a student and their group, but not their account', async () => {
+      const assignment = await createAssignment({ subjectId: theirs.id, name: 'A1' });
+      const group = await createGroup({ assignmentId: assignment.id, name: 'G1' });
+      await addUserToGroup(user1.id, group.id, assignment.id);
+
+      expect((await remove(theirs.id, user1.id)).statusCode).toBe(200);
+
+      expect(await isEnrolled(theirs.id, user1.id)).toBe(false);
+      const seats = await getPool().query('SELECT 1 FROM user_groups WHERE user_id = $1', [user1.id]);
+      expect(seats.rows).toHaveLength(0);
+      const account = await getPool().query('SELECT 1 FROM users WHERE id = $1', [user1.id]);
+      expect(account.rows).toHaveLength(1);
+    });
+
+    it('is refused in a subject they do not manage', async () => {
+      const foreign = await createSubject({ name: 'Foreign' });
+      await addUserToSubject(user1.id, foreign.id);
+
+      expect((await remove(foreign.id, user1.id)).statusCode).toBe(403);
+      expect(await isEnrolled(foreign.id, user1.id)).toBe(true);
+    });
+
+    it('cannot remove staff, but an admin can', async () => {
+      const peer = await createUser({ username: 'peer', email: 'peer@test.com', role: 'subject_manager' });
+      await addUserToSubject(peer.id, theirs.id);
+
+      const refused = await remove(theirs.id, peer.id);
+      expect(refused.statusCode).toBe(403);
+      expect(JSON.parse(refused.body).error).toBe('Only admins can remove staff members');
+      expect(await isEnrolled(theirs.id, peer.id)).toBe(true);
+
+      expect((await remove(theirs.id, peer.id, adminToken)).statusCode).toBe(200);
+      expect(await isEnrolled(theirs.id, peer.id)).toBe(false);
+    });
+
+    it('a student cannot remove anyone, not even themselves', async () => {
+      expect((await remove(theirs.id, user1.id, userToken)).statusCode).toBe(403);
+      expect(await isEnrolled(theirs.id, user1.id)).toBe(true);
+    });
   });
 });
 

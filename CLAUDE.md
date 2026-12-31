@@ -108,9 +108,10 @@ pnpm --filter gap-frontend lint:fix     # Auto-fix frontend lint issues
 
 - **Admin** — Full CRUD on subjects, assignments, groups, and users; enrols users in subjects. `GET /users` (and the
   frontend `/users` + `/users/import` routes) are admin-only.
-- **Subject Manager** — Scoped via `subject_managers`: create/update/delete groups and place members in every assignment
-  of the subjects they manage; manages those subjects' members (create, add by email, suspend/enable, setup emails);
-  cannot edit another user's account. `Subject.isManager` is the only scope check; there is none per assignment.
+- **Subject Manager** — Scoped via `subject_managers`: rename the subjects they manage; create/update/delete their
+  assignments and groups; place members in every assignment; manage members (create, add by email, suspend/enable,
+  remove, setup emails). Only admins create or delete subjects and choose managers. A subject manager cannot edit
+  another user's account. `Subject.isManager` is the only scope check; there is none per assignment.
 - **User** — View own profile/subjects; self join/leave one group per assignment within enrolled subjects (the parent
   assignment's join lock applies)
 
@@ -135,8 +136,8 @@ user was moved, so a stale page cannot remove a newer placement.
 Per-subject suspension (`user_subjects.enabled`, migration 014, `PUT /subjects/:id/users/:userId`): suspending deletes
 the member's group memberships within that subject (not restored on re-enable); suspended members are hidden from their
 own session (`/auth/me`) and treated as non-members by all scope checks, but staff still see them in
-`GET /subjects/:id/users` with `membership_enabled: false`. Subject managers may suspend or re-enable regular users
-only; admins may also do this for staff.
+`GET /subjects/:id/users` with `membership_enabled: false`. Subject managers may suspend, re-enable or remove regular
+users only; admins may also do this for staff.
 
 Group joining is locked per assignment (`assignments.join_locked`, migration 017, `PUT /assignments/:id/join-lock`) —
 admin or a manager of its subject only. This replaced a global `config` row that any manager could flip; the `config`
@@ -152,11 +153,10 @@ Concurrency: `UserGroup.assignUserToGroup` locks the `assignments` row (FOR SHAR
 holds off a role change; same order as a user deletion), then the `user_subjects` row, then the `groups` row, and only
 then counts members in a _separate_ statement. Counting inside the locking SELECT reads the pre-lock snapshot, so two
 concurrent joins both saw stale capacity and exceeded `max_members`. Other writers lock only part of this list, always
-in the same order: `Subject.setMemberEnabled` takes `users` (subject-manager callers only) then `user_subjects`,
-`Subject.removeUser` starts at `user_subjects`, and `Group.updateWithCapacityCheck` takes only `groups`.
-`Subject.setManagers` takes the `subjects` row (FOR UPDATE, so two replacements cannot merge), then `users` (FOR SHARE,
-so a chosen manager cannot lose the role meanwhile), then the manager rows; `Subject.addManagedSubjects` follows the
-same order.
+in the same order: `Subject.setMemberEnabled` and `Subject.removeUser` take `users` (subject-manager callers only) then
+`user_subjects`, and `Group.updateWithCapacityCheck` takes only `groups`. `Subject.setManagers` takes the `subjects` row
+(FOR UPDATE, so two replacements cannot merge), then `users` (FOR SHARE, so a chosen manager cannot lose the role
+meanwhile), then the manager rows; `Subject.addManagedSubjects` follows the same order.
 
 Identity is case-insensitive for both username (migration 012) and email (migration 015), with `LOWER()` unique indexes
 and lowercasing at the Zod boundary. Migration 016 adds the same for subject/assignment/group names, which the models
