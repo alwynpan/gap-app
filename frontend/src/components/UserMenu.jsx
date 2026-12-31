@@ -9,6 +9,7 @@ import Modal from './Modal.jsx';
 
 function UserMenu() {
   const { user, logout, refreshUser } = useAuth();
+  const canEditEmail = user?.role === 'admin';
   const [open, setOpen] = useState(false);
   const [modal, setModal] = useState(null); // null | 'editProfile' | 'changePassword'
 
@@ -75,10 +76,12 @@ function UserMenu() {
     setProfileError('');
 
     const payload = {
-      email: profileForm.email,
       firstName: profileForm.firstName || null,
       lastName: profileForm.lastName || null,
     };
+    if (canEditEmail) {
+      payload.email = profileForm.email;
+    }
     if (user.role === 'user') {
       payload.studentId = profileForm.studentId || null;
     }
@@ -195,8 +198,11 @@ function UserMenu() {
           )}
           <form onSubmit={handleSaveProfile}>
             <div className="mb-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Username</label>
+              <label htmlFor="profileUsername" className="block text-sm font-medium text-gray-700 mb-1">
+                Username
+              </label>
               <input
+                id="profileUsername"
                 type="text"
                 value={user.username}
                 disabled
@@ -205,17 +211,20 @@ function UserMenu() {
               <p className="mt-1 text-xs text-gray-500">Username cannot be changed</p>
             </div>
             <div className="mb-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Email <span className="text-red-500">*</span>
+              <label htmlFor="profileEmail" className="block text-sm font-medium text-gray-700 mb-1">
+                Email {canEditEmail && <span className="text-red-500">*</span>}
               </label>
               <input
+                id="profileEmail"
                 type="text"
                 required
+                disabled={!canEditEmail}
                 value={profileForm.email}
                 onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-50 disabled:text-gray-500 disabled:cursor-not-allowed"
                 placeholder="Enter email"
               />
+              {!canEditEmail && <p className="mt-1 text-xs text-gray-500">Only an admin can change your email</p>}
             </div>
             <div className="mb-3">
               <label className="block text-sm font-medium text-gray-700 mb-1">

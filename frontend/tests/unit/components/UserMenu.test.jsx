@@ -152,6 +152,20 @@ describe('UserMenu', () => {
       expect(screen.getByDisplayValue('testuser')).toBeDisabled();
     });
 
+    it.each(['user', 'assignment_manager'])('email is read-only for role=%s and is not sent', async (role) => {
+      const user = setup({ user: { ...baseUser, role } });
+      api.put.mockResolvedValue({ data: {} });
+      renderMenu();
+      await user.click(screen.getByRole('button', { name: /testuser/i }));
+      await user.click(screen.getByRole('button', { name: /edit profile/i }));
+      expect(screen.getByLabelText(/email/i)).toBeDisabled();
+      expect(screen.getByText('Only an admin can change your email')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /^save$/i }));
+      await screen.findByText('Profile updated successfully');
+      expect(api.put.mock.calls[0][1]).not.toHaveProperty('email');
+    });
+
     it('closes modal on Cancel', async () => {
       const user = setup();
       renderMenu();
@@ -161,9 +175,9 @@ describe('UserMenu', () => {
       expect(screen.queryByRole('heading', { name: /edit profile/i })).not.toBeInTheDocument();
     });
 
-    it('submits updated profile, shows success message, and closes modal', async () => {
+    it('submits an admin’s updated profile, shows success message, and closes modal', async () => {
       jest.useFakeTimers();
-      setup({ user: { ...baseUser } });
+      setup({ user: { ...baseUser, role: 'admin' } });
       const ue = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
       api.put.mockResolvedValue({ data: { user: { ...baseUser, email: 'new@example.com' } } });
       renderMenu();
@@ -192,8 +206,8 @@ describe('UserMenu', () => {
       });
     });
 
-    it('shows validation error on submit with invalid email format', async () => {
-      const user = setup();
+    it('shows validation error when an admin submits an invalid email', async () => {
+      const user = setup({ user: { ...baseUser, role: 'admin' } });
       renderMenu();
       await user.click(screen.getByRole('button', { name: /testuser/i }));
       await user.click(screen.getByRole('button', { name: /edit profile/i }));
@@ -209,7 +223,7 @@ describe('UserMenu', () => {
 
     it('shows API error message on failed save', async () => {
       const user = setup();
-      api.put.mockRejectedValue({ response: { data: { error: 'Email already in use' } } });
+      api.put.mockRejectedValue({ response: { data: { error: 'Student ID already in use' } } });
       renderMenu();
       await user.click(screen.getByRole('button', { name: /testuser/i }));
       await user.click(screen.getByRole('button', { name: /edit profile/i }));
@@ -217,7 +231,7 @@ describe('UserMenu', () => {
       await user.click(screen.getByRole('button', { name: /^save$/i }));
 
       await waitFor(() => {
-        expect(screen.getByText('Email already in use')).toBeInTheDocument();
+        expect(screen.getByText('Student ID already in use')).toBeInTheDocument();
       });
     });
   });
