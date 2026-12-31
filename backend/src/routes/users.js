@@ -52,6 +52,11 @@ function uniqueViolationMessage(error) {
   return 'A user with these details already exists';
 }
 
+/** The account details a manager needs to confirm they have the right student. */
+function describeStudent({ username, email, first_name: firstName, last_name: lastName }) {
+  return { username, email, firstName, lastName };
+}
+
 async function usersRoutes(fastify, _options) {
   const isDev = config.app.nodeEnv === 'development';
 
@@ -242,17 +247,6 @@ async function usersRoutes(fastify, _options) {
           return reply.code(403).send({ error: 'Only admins can create admin or assignment manager users' });
         }
 
-        // Check if username/email exists
-        const existingUsername = await User.findByUsername(username);
-        if (existingUsername) {
-          return reply.code(409).send({ error: 'Username already exists' });
-        }
-
-        const existingEmail = await User.findByEmail(email);
-        if (existingEmail) {
-          return reply.code(409).send({ error: 'Email already exists' });
-        }
-
         // Get role ID by name lookup (needed to know the effective role)
         const effectiveRole = role || 'user';
         const roleRecord = await Role.findByName(effectiveRole);
@@ -264,14 +258,6 @@ async function usersRoutes(fastify, _options) {
         // studentId and subject/group placement only apply to regular users
         const isUserRole = effectiveRole === 'user';
         const effectiveStudentId = isUserRole ? studentId : undefined;
-
-        // Check studentId uniqueness
-        if (effectiveStudentId) {
-          const existingStudent = await User.findByStudentId(effectiveStudentId);
-          if (existingStudent) {
-            return reply.code(409).send({ error: 'Student ID already exists' });
-          }
-        }
 
         // Regular users must be enrolled in at least one subject; optional
         // immediate group placement requires assignmentId within those subjects.
@@ -332,6 +318,23 @@ async function usersRoutes(fastify, _options) {
             }
           }
           managedAssignmentIds = assignmentIds;
+        }
+
+        // Checked after the scope rules: the reply can name the owner of the email
+        const emailOwner = await User.findByEmail(email);
+        if (emailOwner) {
+          const existingStudent = isUserRole && emailOwner.role_name === 'user' && describeStudent(emailOwner);
+          return reply.code(409).send({ error: 'Email already exists', ...(existingStudent && { existingStudent }) });
+        }
+        const usernameOwner = await User.findByUsername(username);
+        if (usernameOwner) {
+          return reply.code(409).send({ error: 'Username already exists with a different email address' });
+        }
+        if (effectiveStudentId) {
+          const studentIdOwner = await User.findByStudentId(effectiveStudentId);
+          if (studentIdOwner) {
+            return reply.code(409).send({ error: 'Student ID already exists' });
+          }
         }
 
         // Always create user as pending — password must be set via the email link
@@ -895,9 +898,8 @@ async function usersRoutes(fastify, _options) {
         const emailMap = new Map(emailRows.map((u) => [u.email, u]));
         const studentIdMap = new Map(studentIdRows.map((u) => [u.student_id, u]));
 
-        // An assignment manager may only enrol existing accounts that were already in
-        // their scope BEFORE this request. Enrolment lets them view the account, so
-        // the import must not be a way to reach any student.
+        // Enrolment lets an assignment manager view the account. For a student outside
+        // their subjects, the row must also have the right email, not just a username.
         const isAssignmentManager = request.user.role === 'assignment_manager';
         const inScopeIds = isAssignmentManager
           ? await Assignment.filterUsersInManagedSubjects(
@@ -928,11 +930,11 @@ async function usersRoutes(fastify, _options) {
                 });
                 continue;
               }
-              if (isAssignmentManager && !inScopeIds.has(existing.id)) {
+              if (isAssignmentManager && !inScopeIds.has(existing.id) && existing.email.toLowerCase() !== email) {
                 errors.push({
                   row: rowNum,
                   identifier: rowLabel,
-                  reason: 'Existing user is outside the subjects you manage',
+                  reason: 'Username already exists with a different email address',
                 });
                 continue;
               }

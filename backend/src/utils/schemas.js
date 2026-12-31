@@ -195,9 +195,17 @@ const updateAssignmentSchema = z.object({
   name: assignmentNameSchema,
 });
 
-const addSubjectUsersSchema = z.object({
-  userIds: uuidArraySchema.min(1, 'At least one user is required').max(2000, 'At most 2000 users per request'),
-});
+const addSubjectUsersSchema = z
+  .object({
+    userIds: uuidArraySchema
+      .min(1, 'At least one user is required')
+      .max(2000, 'At most 2000 users per request')
+      .optional(),
+    email: emailSchema.optional(),
+  })
+  .refine(({ userIds, email }) => (userIds === undefined) !== (email === undefined), {
+    message: 'Send either userIds or email',
+  });
 
 const setMemberEnabledSchema = z.object({
   enabled: z.boolean(),

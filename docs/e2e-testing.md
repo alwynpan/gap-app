@@ -230,6 +230,7 @@ Tests what an Assignment Manager can and cannot do.
 | sees the Members section on a managed subject page                        | The subject page lists its members                              |
 | can suspend and re-enable a member from the subject page                  | Member suspension works in both directions                      |
 | can create a user in the managed subject via the Members section          | An AM adds users from the subject page                          |
+| is asked to add the student when the typed email already has an account   | The page names the account, then adds it with its own details   |
 | can assign a member to a group via the Members section Assign Group modal | The group is chosen in the modal and a success message is shown |
 
 ---
@@ -446,7 +447,7 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `change-password.spec.js`    |       3 |
 | `admin.spec.js`              |      11 |
 | `user.spec.js`               |       8 |
-| `assignment-manager.spec.js` |       7 |
+| `assignment-manager.spec.js` |       8 |
 | `am-scoping.spec.js`         |       7 |
 | `subjects.spec.js`           |       9 |
 | `subject-landing.spec.js`    |       6 |
@@ -461,7 +462,7 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `typed-deletion.spec.js`     |       6 |
 | `bulk-operations.spec.js`    |       4 |
 | `import-users.spec.js`       |       7 |
-| **Total**                    | **162** |
+| **Total**                    | **163** |
 
 ---
 

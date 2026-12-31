@@ -555,17 +555,19 @@ describe('Subjects Routes', () => {
   });
 
   describe('POST /subjects/:id/users', () => {
+    const ADMIN = { id: ADMIN_ID, role: 'admin' };
+
     it('rejects unauthenticated request in preHandler', async () => {
       const { handlers, mockReply } = setup();
       await handlers['/subjects/:id/users_post_pre']({ user: null }, mockReply);
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('returns reply when requireAdmin fails in preHandler', async () => {
-      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
-      const request = { user: { id: USER_ID, role: 'assignment_manager' } };
+    it('lets only admins and assignment managers through the preHandler', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ checkRoleResult: false });
+      const request = { user: { id: USER_ID, role: 'user' } };
       const result = await handlers['/subjects/:id/users_post_pre'](request, mockReply);
-      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
+      expect(mockFastify.checkRole).toHaveBeenCalledWith(request, mockReply, ['admin', 'assignment_manager']);
       expect(result).toBe(mockReply);
     });
 
@@ -588,7 +590,7 @@ describe('Subjects Routes', () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue(null);
       await handlers['/subjects/:id/users_post'](
-        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
+        { user: ADMIN, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
         mockReply
       );
       expect(mockReply.code).toHaveBeenCalledWith(404);
@@ -599,7 +601,7 @@ describe('Subjects Routes', () => {
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
       User.findByIds.mockResolvedValue([{ id: USER_ID }]);
       await handlers['/subjects/:id/users_post'](
-        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID, USER_ID_2] } },
+        { user: ADMIN, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID, USER_ID_2] } },
         mockReply
       );
       expect(User.findByIds).toHaveBeenCalledWith([USER_ID, USER_ID_2]);
@@ -614,7 +616,7 @@ describe('Subjects Routes', () => {
       User.findByIds.mockResolvedValue([{ id: USER_ID }, { id: USER_ID_2 }]);
       Subject.addUsers.mockResolvedValue({ added: 2, alreadyEnrolled: 0, suspended: 0 });
       await handlers['/subjects/:id/users_post'](
-        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID, USER_ID_2] } },
+        { user: ADMIN, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID, USER_ID_2] } },
         mockReply
       );
       expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, [USER_ID, USER_ID_2]);
@@ -635,7 +637,7 @@ describe('Subjects Routes', () => {
       Subject.addUsers.mockResolvedValue({ added: 0, alreadyEnrolled: 0, suspended: 1 });
 
       await handlers['/subjects/:id/users_post'](
-        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
+        { user: ADMIN, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
         mockReply
       );
 
@@ -654,7 +656,7 @@ describe('Subjects Routes', () => {
       Subject.addUsers.mockResolvedValue({ added: 1, alreadyEnrolled: 1, suspended: 2 });
 
       await handlers['/subjects/:id/users_post'](
-        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID, USER_ID_2] } },
+        { user: ADMIN, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID, USER_ID_2] } },
         mockReply
       );
 
@@ -671,7 +673,7 @@ describe('Subjects Routes', () => {
       Subject.addUsers.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
       await handlers['/subjects/:id/users_post'](
-        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
+        { user: ADMIN, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
         mockReply
       );
       expect(mockLogger.error).toHaveBeenCalled();

@@ -547,15 +547,78 @@ describe('POST /api/subjects/:id/users', () => {
     expect(res.statusCode).toBe(404);
   });
 
-  it('returns 403 for assignment manager', async () => {
-    const s = await createSubject({ name: 'AMAddSubject' });
-    const res = await app.inject({
-      method: 'POST',
-      url: `/api/subjects/${s.id}/users`,
-      headers: { authorization: `Bearer ${amToken}` },
-      payload: { userIds: [user1.id] },
+  describe('adding one student by email', () => {
+    let managed;
+
+    beforeEach(async () => {
+      managed = await createSubject({ name: 'AddByEmailSubject' });
+      const assignment = await createAssignment({ subjectId: managed.id, name: 'A1' });
+      await assignManager(am1.id, assignment.id);
     });
-    expect(res.statusCode).toBe(403);
+
+    const add = (token, payload, subjectId = managed.id) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/subjects/${subjectId}/users`,
+        headers: { authorization: `Bearer ${token}` },
+        payload,
+      });
+
+    const membershipOf = async (userId, subjectId = managed.id) => {
+      const { rows } = await getPool().query(
+        'SELECT enabled FROM user_subjects WHERE user_id = $1 AND subject_id = $2',
+        [userId, subjectId]
+      );
+      return rows[0] || null;
+    };
+
+    it('AM adds a student from outside their subjects, whatever the email case', async () => {
+      const res = await add(amToken, { email: 'User1@Test.com' });
+      expect(res.statusCode).toBe(200);
+      expect(JSON.parse(res.body)).toMatchObject({ added: 1, alreadyEnrolled: 0, suspended: 0 });
+      expect(await membershipOf(user1.id)).toEqual({ enabled: true });
+    });
+
+    it('does not re-enable a suspended student', async () => {
+      await addUserToSubject(user1.id, managed.id, false);
+      const res = await add(amToken, { email: 'user1@test.com' });
+      expect(JSON.parse(res.body)).toMatchObject({ added: 0, suspended: 1 });
+      expect(await membershipOf(user1.id)).toEqual({ enabled: false });
+    });
+
+    it('AM is refused in a subject they do not manage', async () => {
+      const other = await createSubject({ name: 'NotManagedSubject' });
+      const res = await add(amToken, { email: 'user1@test.com' }, other.id);
+      expect(res.statusCode).toBe(403);
+      expect(await membershipOf(user1.id, other.id)).toBeNull();
+    });
+
+    it('AM cannot add by user ID, even in a subject they manage', async () => {
+      const res = await add(amToken, { userIds: [user1.id] });
+      expect(res.statusCode).toBe(403);
+      expect(await membershipOf(user1.id)).toBeNull();
+    });
+
+    it('a student cannot add anyone', async () => {
+      const res = await add(userToken, { email: 'user1@test.com' });
+      expect(res.statusCode).toBe(403);
+      expect(await membershipOf(user1.id)).toBeNull();
+    });
+
+    it('returns 404 for an unknown email and for a staff account alike', async () => {
+      const staff = await createUser({ username: 'am2', email: 'am2@test.com', role: 'assignment_manager' });
+      const unknown = await add(amToken, { email: 'nobody@test.com' });
+      const staffRes = await add(amToken, { email: 'am2@test.com' });
+      expect(unknown.statusCode).toBe(404);
+      expect(staffRes.statusCode).toBe(404);
+      expect(staffRes.body).toBe(unknown.body);
+      expect(await membershipOf(staff.id)).toBeNull();
+    });
+
+    it('returns 400 when both or neither of userIds and email are sent', async () => {
+      expect((await add(adminToken, { userIds: [user1.id], email: 'user1@test.com' })).statusCode).toBe(400);
+      expect((await add(adminToken, {})).statusCode).toBe(400);
+    });
   });
 });
 

@@ -654,6 +654,59 @@ describe('POST /api/users', () => {
     expect(JSON.parse(managers.body).managers.map((m) => m.id)).toContain(newAmId);
   });
 
+  describe('when the student already has an account', () => {
+    let managed;
+
+    beforeEach(async () => {
+      managed = await createSubject({ name: 'ManagedForExisting' });
+      const assignment = await createAssignment({ subjectId: managed.id, name: 'A1' });
+      await assignManager(am1.id, assignment.id);
+      await createUser({
+        username: 'slee',
+        email: 'sam@test.com',
+        firstName: 'Sam',
+        lastName: 'Lee',
+        studentId: 'S-9',
+      });
+    });
+
+    const create = (payload) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/users',
+        headers: { authorization: `Bearer ${amToken}` },
+        payload: { firstName: 'Typed', lastName: 'Name', role: 'user', subjectIds: [managed.id], ...payload },
+      });
+
+    it('says who owns the email, without other account data, so the AM can add them instead', async () => {
+      const res = await create({ username: 'slee', email: 'Sam@test.com' });
+      expect(res.statusCode).toBe(409);
+      expect(JSON.parse(res.body)).toEqual({
+        error: 'Email already exists',
+        existingStudent: { username: 'slee', email: 'sam@test.com', firstName: 'Sam', lastName: 'Lee' },
+      });
+    });
+
+    it('reveals nothing about the account when only the username matches', async () => {
+      const res = await create({ username: 'slee', email: 'guess@test.com' });
+      expect(res.statusCode).toBe(409);
+      expect(JSON.parse(res.body)).toEqual({ error: 'Username already exists with a different email address' });
+    });
+
+    it('reveals nothing about a staff account', async () => {
+      const res = await create({ username: 'am1', email: 'am1@test.com' });
+      expect(res.statusCode).toBe(409);
+      expect(JSON.parse(res.body)).toEqual({ error: 'Email already exists' });
+    });
+
+    it('reveals nothing to an AM who does not manage the subject', async () => {
+      const other = await createSubject({ name: 'UnmanagedForExisting' });
+      const res = await create({ username: 'slee', email: 'sam@test.com', subjectIds: [other.id] });
+      expect(res.statusCode).toBe(403);
+      expect(JSON.parse(res.body).existingStudent).toBeUndefined();
+    });
+  });
+
   it('AM cannot create admin or assignment_manager users', async () => {
     for (const role of ['admin', 'assignment_manager']) {
       const res = await app.inject({
@@ -1473,28 +1526,41 @@ describe('POST /api/users/import', () => {
     expect(await membershipOf(tutor.id, subject1.id)).toBeNull();
   });
 
-  it('skip lets an AM add only students who are already in a subject they manage', async () => {
-    const subject3 = await createSubject({ name: 'Subject3' });
-    const assignment3 = await createAssignment({ subjectId: subject3.id, name: 'A3' });
-    await assignManager(am1.id, assignment3.id);
-    const inScope = await createUser({ username: 'inscope', email: 'inscope@test.com' });
-    await addUserToSubject(inScope.id, subject3.id);
-    const outsider = await createUser({ username: 'outsider', email: 'outsider@test.com' });
+  it('AM import adds existing students from any subject and leaves their details alone', async () => {
+    const outsider = await createUser({ username: 'outsider', email: 'outsider@test.com', firstName: 'Saved' });
     await addUserToSubject(outsider.id, subject2.id);
+    const unenrolled = await createUser({ username: 'unenrolled', email: 'unenrolled@test.com' });
 
     const res = await importUsers(amToken, [
-      { username: 'inscope', email: 'inscope@test.com', firstName: 'In', lastName: 'Scope' },
-      { username: 'outsider', email: 'outsider@test.com', firstName: 'Out', lastName: 'Sider' },
+      { username: 'outsider', email: 'Outsider@test.com', firstName: 'Changed', lastName: 'Name' },
+      { username: 'unenrolled', email: 'unenrolled@test.com', firstName: 'Un', lastName: 'Enrolled' },
     ]);
 
     expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({ imported: 0, enrolled: 2, skipped: 0, errors: [] });
+    expect(await membershipOf(outsider.id, subject1.id)).toEqual({ enabled: true });
+    expect(await membershipOf(outsider.id, subject2.id)).toEqual({ enabled: true });
+    expect(await membershipOf(unenrolled.id, subject1.id)).toEqual({ enabled: true });
+    const { rows } = await getPool().query('SELECT first_name FROM users WHERE id = $1', [outsider.id]);
+    expect(rows[0].first_name).toBe('Saved');
+  });
+
+  it('AM import needs the matching email for a student outside their subjects', async () => {
+    const outsider = await createUser({ username: 'outsider', email: 'outsider@test.com' });
+    await addUserToSubject(outsider.id, subject2.id);
+    const member = await createUser({ username: 'member', email: 'member@test.com' });
+    await addUserToSubject(member.id, subject1.id);
+
+    const res = await importUsers(amToken, [
+      { username: 'outsider', email: 'guess@test.com', firstName: 'Out', lastName: 'Sider' },
+      { username: 'member', email: 'old-address@test.com', firstName: 'Mem', lastName: 'Ber' },
+    ]);
+
     expect(JSON.parse(res.body)).toMatchObject({
-      imported: 0,
-      enrolled: 1,
-      skipped: 0,
-      errors: [{ row: 2, identifier: 'outsider', reason: expect.stringMatching(/subjects you manage/i) }],
+      enrolled: 0,
+      skipped: 1,
+      errors: [{ row: 1, identifier: 'outsider', reason: expect.stringMatching(/different email/i) }],
     });
-    expect(await membershipOf(inScope.id, subject1.id)).toEqual({ enabled: true });
     expect(await membershipOf(outsider.id, subject1.id)).toBeNull();
   });
 

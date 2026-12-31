@@ -582,6 +582,120 @@ describe('SubjectMembersSection', () => {
       expect(screen.getByText('Create New User')).toBeInTheDocument();
     });
 
+    describe('when the student already has an account', () => {
+      const EXISTING = { username: 'slee', email: 'sam@test.com', firstName: 'Sam', lastName: 'Lee' };
+
+      const submitExisting = async (user, options) => {
+        api.post.mockRejectedValueOnce({
+          response: { status: 409, data: { error: 'Email already exists', existingStudent: EXISTING } },
+        });
+        await renderSection({ isAdmin: false, ...options });
+        await user.click(screen.getByRole('button', { name: /create user/i }));
+        await fillForm(user);
+        await user.click(screen.getByRole('button', { name: /^create$/i }));
+        return screen.findByRole('dialog', { name: 'Student already has an account' });
+      };
+
+      it('names the account, asks first, then adds it to this subject', async () => {
+        const user = userEvent.setup();
+        const dialog = await submitExisting(user);
+        expect(dialog).toHaveTextContent('Sam Lee');
+        expect(dialog).toHaveTextContent('slee');
+        expect(dialog).toHaveTextContent('sam@test.com');
+        expect(dialog).toHaveTextContent(SUBJECT.name);
+        expect(api.post).toHaveBeenCalledTimes(1);
+
+        api.post.mockResolvedValueOnce({ data: { added: 1, suspended: 0, message: '1 user added to subject.' } });
+        mockApiGet({ members: [makeMember({ id: 'm2', username: 'slee', email: 'sam@test.com' })] });
+        await user.click(within(dialog).getByRole('button', { name: 'Add to subject' }));
+
+        expect(await screen.findByText('1 user added to subject.')).toBeInTheDocument();
+        expect(api.post).toHaveBeenLastCalledWith(expect.stringMatching(`/subjects/${SUBJECT.id}/users$`), {
+          email: 'sam@test.com',
+        });
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(await screen.findByRole('cell', { name: 'sam@test.com' })).toBeInTheDocument();
+      });
+
+      it('goes back to the form with the typed details kept', async () => {
+        const user = userEvent.setup();
+        const dialog = await submitExisting(user);
+        await user.click(within(dialog).getByRole('button', { name: 'Back' }));
+
+        expect(screen.getByRole('dialog', { name: 'Create New User' })).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Enter username')).toHaveValue('newuser');
+        expect(api.post).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['an active member', true, /already in this subject/i],
+        ['a suspended member', false, /suspended in this subject/i],
+      ])('offers no add button for %s', async (_label, membershipEnabled, message) => {
+        const user = userEvent.setup();
+        const dialog = await submitExisting(user, {
+          members: [makeMember({ username: 'slee', email: 'sam@test.com', membership_enabled: membershipEnabled })],
+        });
+        expect(dialog).toHaveTextContent(message);
+        expect(within(dialog).queryByRole('button', { name: 'Add to subject' })).not.toBeInTheDocument();
+      });
+
+      it('keeps the prompt open and shows the reason when adding fails', async () => {
+        const user = userEvent.setup();
+        const dialog = await submitExisting(user);
+        api.post.mockRejectedValueOnce({ response: { data: { error: 'No student account has this email' } } });
+        await user.click(within(dialog).getByRole('button', { name: 'Add to subject' }));
+
+        expect(await within(dialog).findByText('No student account has this email')).toBeInTheDocument();
+      });
+
+      it('cannot be left while the student is being added', async () => {
+        const user = userEvent.setup();
+        const dialog = await submitExisting(user);
+        let finish;
+        api.post.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+        await user.click(within(dialog).getByRole('button', { name: 'Add to subject' }));
+
+        expect(within(dialog).getByRole('button', { name: 'Back' })).toBeDisabled();
+        await user.keyboard('{Escape}');
+        expect(dialog).toBeInTheDocument();
+
+        finish({ data: { added: 1, message: '1 user added to subject.' } });
+        await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      });
+
+      it('keeps keyboard focus in place, and opens an empty form the next time', async () => {
+        const user = userEvent.setup();
+        await submitExisting(user);
+        expect(screen.getByRole('button', { name: 'Back' })).toHaveFocus();
+        await user.keyboard('{Escape}');
+        expect(screen.getByRole('button', { name: /create user/i })).toHaveFocus();
+        await user.keyboard('{Enter}');
+
+        expect(screen.getByRole('dialog', { name: 'Create New User' })).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Enter username')).toHaveValue('');
+      });
+    });
+
+    // A late reply must not land on a form that was closed and opened again
+    it('cannot be closed while the user is being created', async () => {
+      const user = userEvent.setup();
+      let fail;
+      api.post.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+      await renderSection();
+      await user.click(screen.getByRole('button', { name: /create user/i }));
+      await fillForm(user);
+      await user.click(screen.getByRole('button', { name: /^create$/i }));
+
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('dialog', { name: 'Create New User' })).toBeInTheDocument();
+
+      fail({ response: { data: { error: 'Student ID already exists' } } });
+      expect(await screen.findByText('Student ID already exists')).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
     it('cancels the create modal without posting', async () => {
       const user = userEvent.setup();
       await renderSection();

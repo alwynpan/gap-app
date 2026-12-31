@@ -31,11 +31,11 @@ including admins.
 
 ## Roles overview
 
-| Role                   | What they can do                                                                                                                                                                                        |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Admin**              | Everything — full control over subjects, assignments, groups, users, enrolments, membership suspension, and system config                                                                               |
-| **Assignment Manager** | Scoped to the assignments they manage: create/edit/delete groups and assign subject members to groups in those assignments; manage members (create, suspend/enable, setup emails) inside those subjects |
-| **User** (student)     | View their own profile and enrolled subjects; self-join or leave one group per assignment (when joining is unlocked)                                                                                    |
+| Role                   | What they can do                                                                                                                                                                                                      |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Admin**              | Everything — full control over subjects, assignments, groups, users, enrolments, membership suspension, and system config                                                                                             |
+| **Assignment Manager** | Scoped to the assignments they manage: create/edit/delete groups and assign subject members to groups in those assignments; manage members (create, add by email, suspend/enable, setup emails) inside those subjects |
+| **User** (student)     | View their own profile and enrolled subjects; self-join or leave one group per assignment (when joining is unlocked)                                                                                                  |
 
 > **Assignment Manager scoping:** each AM is linked to specific assignments by an Admin. An AM can only manage groups
 > and group placements **within assignments they manage**, and manages users **per subject**: from the page of a subject
@@ -289,7 +289,11 @@ Where you manage users depends on your role:
 - **Assignment Managers** manage members inside a subject: open **Subjects** → the subject → the **Members** section. It
   lists the subject's members and offers **Suspend/Enable**, **Assign Group**, **Create User**, and **Send Setup Email**
   actions for subjects where the AM manages an assignment. Admins see the same section, plus an **Add Existing User**
-  button to enrol an already-existing account.
+  button to choose an existing account from a list.
+
+If you use **Create User** in the Members section and the email already belongs to a student, the page shows whose
+account it is and asks if you want to add that student to the subject. Click **Add to subject** to confirm. The account
+details do not change.
 
 #### Viewing and filtering users (Admin only)
 
@@ -530,8 +534,8 @@ Use the lock when you want to freeze assignments after a deadline (e.g. after gr
 
 ### Subjects, assignments, and enrolments
 
-Creating, renaming, and deleting subjects and assignments, enrolling users in subjects, removing users from subjects,
-and setting which assignments an Assignment Manager manages are all Admin-only operations.
+Creating, renaming, and deleting subjects and assignments, choosing users to enrol from the list of all users, removing
+users from subjects, and setting which assignments an Assignment Manager manages are all Admin-only operations.
 
 ### Changing a user's role
 

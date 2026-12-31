@@ -98,6 +98,30 @@ test.describe('Assignment Manager', () => {
     await expect(row.getByText('Pending', { exact: true })).toBeVisible();
   });
 
+  test('is asked to add the student when the typed email already has an account', async ({ page }) => {
+    const { subject: other } = await createHierarchy({ subjectName: 'Other Subject', assignmentName: 'Other A' });
+    const existing = await createUser({ username: 'slee', email: 'slee@test.com', firstName: 'Sam', lastName: 'Lee' });
+    await addUserToSubject(existing.id, other.id);
+
+    await page.goto(`/subjects/${subject.id}`);
+    await page.getByRole('button', { name: '+ Create User' }).click();
+    await page.getByPlaceholder('Enter username').fill('slee');
+    await page.getByPlaceholder('Enter email').fill('SLee@test.com');
+    await page.getByPlaceholder('Enter first name').fill('Typed');
+    await page.getByPlaceholder('Enter last name').fill('Differently');
+    await page.getByRole('button', { name: /^create$/i }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Student already has an account' });
+    await expect(dialog).toContainText('Sam Lee');
+    await dialog.getByRole('button', { name: 'Add to subject' }).click();
+
+    await expect(dialog).not.toBeVisible();
+    const row = page.locator('table tbody tr').filter({ hasText: 'slee@test.com' });
+    await expect(row).toBeVisible();
+    // The account keeps its own name, not the one typed in the form
+    await expect(row).toContainText('Sam Lee');
+  });
+
   test('can assign a member to a group via the Members section Assign Group modal', async ({ page }) => {
     const assignee = await createUser({ username: 'assignee', email: 'assignee@test.com', role: 'user' });
     await addUserToSubject(assignee.id, subject.id);

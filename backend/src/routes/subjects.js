@@ -309,7 +309,8 @@ async function subjectsRoutes(fastify, _options) {
     }
   );
 
-  // Add users to subject (admin only)
+  // Add users to subject: admins by user ID, or one student by exact email (admin,
+  // or AM managing an assignment in the subject)
   fastify.post(
     '/subjects/:id/users',
     {
@@ -317,7 +318,7 @@ async function subjectsRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.requireAdmin(request, reply);
+        const allowed = await fastify.checkRole(request, reply, ['admin', 'assignment_manager']);
         if (!allowed) {
           return reply;
         }
@@ -340,13 +341,33 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Subject not found' });
         }
 
-        const found = await User.findByIds(body.userIds);
-        const foundIds = new Set(found.map((u) => u.id));
-        if (body.userIds.some((id) => !foundIds.has(id))) {
-          return reply.code(400).send({ error: 'One or more users do not exist' });
+        const { role, id: callerId } = request.user;
+        if (role !== 'admin') {
+          if (!(await Assignment.managesAnyInSubject(callerId, subjectId))) {
+            return reply.code(403).send({ error: 'Forbidden: You do not have access to this subject' });
+          }
+          if (!body.email) {
+            return reply.code(403).send({ error: 'Forbidden: Only admins can add users by ID' });
+          }
         }
 
-        const result = await Subject.addUsers(subjectId, body.userIds);
+        let userIds = body.userIds;
+        if (body.email) {
+          // Same answer for a staff account, so this does not show who is staff
+          const student = await User.findByEmail(body.email);
+          if (student?.role_name !== 'user') {
+            return reply.code(404).send({ error: 'No student account has this email' });
+          }
+          userIds = [student.id];
+        } else {
+          const found = await User.findByIds(userIds);
+          const foundIds = new Set(found.map((u) => u.id));
+          if (userIds.some((id) => !foundIds.has(id))) {
+            return reply.code(400).send({ error: 'One or more users do not exist' });
+          }
+        }
+
+        const result = await Subject.addUsers(subjectId, userIds);
         return reply.send({ message: describeEnrolment(result), ...result });
       } catch (error) {
         logger.error('Add subject users error', { err: error.message, code: error.code });
