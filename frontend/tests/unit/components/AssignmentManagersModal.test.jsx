@@ -19,8 +19,13 @@ const ALICE = {
 const BOB = { ...ALICE, id: 'am-2', username: 'bob', first_name: 'Bob', last_name: 'Ng', enabled: false };
 const STUDENT = { ...ALICE, id: 'stu-1', username: 'stu', first_name: 'Stu', last_name: 'Dent', role_name: 'user' };
 
+// Filters by role like GET /users does
 const mockApi = ({ users = [ALICE, BOB, STUDENT], managers = [ALICE] } = {}) =>
-  api.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/managers') ? { managers } : { users } }));
+  api.get.mockImplementation((url, { params: { role } = {} } = {}) =>
+    Promise.resolve({
+      data: url.endsWith('/managers') ? { managers } : { users: users.filter((u) => !role || u.role_name === role) },
+    })
+  );
 
 const onClose = jest.fn();
 const onSaved = jest.fn();
@@ -41,8 +46,9 @@ beforeEach(() => {
 });
 
 describe('AssignmentManagersModal', () => {
-  it('lists only manager accounts and ticks the current managers', async () => {
+  it('requests and lists only manager accounts, and ticks the current managers', async () => {
     renderModal();
+    expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/\/users$/), { params: { role: 'assignment_manager' } });
     expect(await screen.findByRole('checkbox', { name: /alice/i })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /bob/i })).not.toBeChecked();
     expect(screen.queryByRole('checkbox', { name: /stu/i })).not.toBeInTheDocument();

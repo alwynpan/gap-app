@@ -22,12 +22,15 @@ function AssignmentManagersModal({ assignment, onClose, onSaved }) {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([api.get(`${API_BASE}/assignments/${assignment.id}/managers`), api.get(`${API_BASE}/users`)])
+    Promise.all([
+      api.get(`${API_BASE}/assignments/${assignment.id}/managers`),
+      api.get(`${API_BASE}/users`, { params: { role: 'assignment_manager' } }),
+    ])
       .then(([managersRes, usersRes]) => {
         if (cancelled) {
           return;
         }
-        setCandidates(usersRes.data.users.filter((u) => u.role_name === 'assignment_manager'));
+        setCandidates(usersRes.data.users);
         setSelectedIds(new Set(managersRes.data.managers.map((m) => m.id)));
       })
       .catch(() => {
