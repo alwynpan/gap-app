@@ -1063,7 +1063,12 @@ async function usersRoutes(fastify, _options) {
 
         // Enrolled separately so the response can say how many existing students joined
         const importedMembers = await Subject.addUsers(subjectId, importedUserIds);
-        const keptMembers = await Subject.addUsers(subjectId, keptUserIds);
+        // A repeated row for a new student must not count that student as skipped too
+        const importedIds = new Set(importedUserIds);
+        const keptMembers = await Subject.addUsers(
+          subjectId,
+          keptUserIds.filter((id) => !importedIds.has(id))
+        );
 
         errors.sort((a, b) => a.row - b.row);
         return reply.send({

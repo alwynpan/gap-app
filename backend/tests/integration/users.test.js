@@ -1509,6 +1509,15 @@ describe('POST /api/users/import', () => {
     expect(JSON.parse(res.body)).toMatchObject({ imported: 0, enrolled: 1, skipped: 0 });
   });
 
+  it('counts a new student once when the payload repeats them', async () => {
+    const row = { username: 'newtwice', email: 'newtwice@test.com', firstName: 'N', lastName: 'T' };
+
+    const res = await importUsers(adminToken, [row, row]);
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({ imported: 1, enrolled: 0, skipped: 0, errors: [] });
+  });
+
   it('skip does not add staff accounts to the subject and says why', async () => {
     const tutor = await createUser({ username: 'tutor', email: 'tutor@test.com', role: 'assignment_manager' });
 

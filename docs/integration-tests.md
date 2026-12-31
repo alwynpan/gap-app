@@ -50,7 +50,7 @@ backend/
 
 | Suite                 | Tests | Focus                                                                 |
 | --------------------- | ----: | --------------------------------------------------------------------- |
-| `users.test.js`       |   104 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
+| `users.test.js`       |   105 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
 | `groups.test.js`      |    56 | Group CRUD, capacity, join/leave, per-assignment placement            |
 | `assignments.test.js` |    58 | Assignment CRUD, manager assignment, join lock, mapping import/export |
 | `subjects.test.js`    |    60 | Subject CRUD, enrolment, per-subject suspension, cascade deletion     |
@@ -58,7 +58,7 @@ backend/
 | `migrations.test.js`  |     8 | Legacy pre-UUID database upgrade and convergence with a fresh install |
 | `concurrency.test.js` |    16 | Overlapping placements, admin and manager changes, password links     |
 | `server.test.js`      |     1 | Health check used by the production Docker image                      |
-| **Total**             |   337 |                                                                       |
+| **Total**             |   338 |                                                                       |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
@@ -92,7 +92,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ---
 
-### `users.test.js` — 104 tests
+### `users.test.js` — 105 tests
 
 | Endpoint                      | Scenario                                                                     |
 | ----------------------------- | ---------------------------------------------------------------------------- |
@@ -150,7 +150,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ Setup emails not sent → users imported, listed in `emailErrors`           |
 |                               | ✅ conflictAction=skip enrols existing students, details unchanged           |
 |                               | ✅ Suspended students are reported and stay suspended                        |
-|                               | ✅ A student repeated in the payload is counted once                         |
+|                               | ✅ A new or existing student repeated in the payload is counted once         |
 |                               | ✅ conflictAction=skip does not enrol staff accounts → error entry           |
 |                               | ✅ AM can enrol any existing student, details unchanged                      |
 |                               | ✅ AM row with the wrong email for an outside student → error entry          |
