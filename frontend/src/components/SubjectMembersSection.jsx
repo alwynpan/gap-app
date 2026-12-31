@@ -40,6 +40,8 @@ function SubjectMembersSection({ subject, isAdmin, canManage, managedAssignmentI
   const [newUser, setNewUser] = useState({ ...emptyNewUser });
   const [formError, setFormError] = useState('');
   const [creating, setCreating] = useState(false);
+  // Set when the typed email already has an account: offer to add it instead
+  const [existingStudent, setExistingStudent] = useState(null);
 
   // Add existing user modal (admin only)
   const [showAddModal, setShowAddModal] = useState(false);
@@ -162,7 +164,58 @@ function SubjectMembersSection({ subject, isAdmin, canManage, managedAssignmentI
       setShowCreateModal(false);
       fetchMembers();
     } catch (err) {
-      setFormError(err.response?.data?.error || 'Failed to create user');
+      const existing = err.response?.data?.existingStudent;
+      if (existing) {
+        setExistingStudent(existing);
+      } else {
+        setFormError(err.response?.data?.error || 'Failed to create user');
+      }
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const openCreateModal = () => {
+    setFormError('');
+    setNewUser({ ...emptyNewUser });
+    setExistingStudent(null);
+    setShowCreateModal(true);
+  };
+
+  // Stays open during a request: a late reply must not reach a newly opened form
+  const closeCreateModal = () => {
+    if (!creating) {
+      setShowCreateModal(false);
+    }
+  };
+
+  const handleBackToForm = () => {
+    setFormError('');
+    setExistingStudent(null);
+  };
+
+  // Adding someone who is enrolled-but-suspended changes nothing, so surface
+  // the server's summary rather than a blanket success.
+  const reportEnrolment = ({ added = 0, suspended = 0, message } = {}) => {
+    if (added > 0) {
+      showSuccess(message || 'User added to subject');
+    } else if (suspended > 0) {
+      showError(message);
+    } else {
+      showError(message || 'No users were added');
+    }
+  };
+
+  const handleAddExistingStudent = async () => {
+    setFormError('');
+    setCreating(true);
+    try {
+      const res = await api.post(`${API_BASE}/subjects/${subject.id}/users`, { email: existingStudent.email });
+      setShowCreateModal(false);
+      fetchMembers();
+      reportEnrolment(res.data);
+    } catch (err) {
+      setFormError(err.response?.data?.error || 'Failed to add the student');
     } finally {
       setCreating(false);
     }
@@ -187,18 +240,9 @@ function SubjectMembersSection({ subject, isAdmin, canManage, managedAssignmentI
     setAdding(true);
     try {
       const res = await api.post(`${API_BASE}/subjects/${subject.id}/users`, { userIds: [selectedUserId] });
-      const { added = 0, suspended = 0, message } = res.data || {};
       setShowAddModal(false);
       fetchMembers();
-      // Adding someone who is enrolled-but-suspended changes nothing, so surface
-      // the server's summary rather than a blanket success.
-      if (added > 0) {
-        showSuccess(message || 'User added to subject');
-      } else if (suspended > 0) {
-        showError(message);
-      } else {
-        showError(message || 'No users were added');
-      }
+      reportEnrolment(res.data);
     } catch (err) {
       setAddError(err.response?.data?.error || 'Failed to add user');
     } finally {
@@ -208,6 +252,54 @@ function SubjectMembersSection({ subject, isAdmin, canManage, managedAssignmentI
 
   const memberIds = new Set(members.map((m) => m.id));
   const addCandidates = allUsers.filter((u) => u.role_name === 'user' && !memberIds.has(u.id));
+
+  const renderExistingStudent = () => {
+    const { username, email, firstName, lastName } = existingStudent;
+    const member = members.find((m) => m.username.toLowerCase() === username.toLowerCase());
+    let message = `Do you want to add this student to ${subject.name}? Their account details will not change.`;
+    if (member) {
+      message =
+        member.membership_enabled === false
+          ? 'This student is suspended in this subject. To restore access, use Enable Member in the members list.'
+          : 'This student is already in this subject.';
+    }
+    return (
+      <>
+        {formError && (
+          <div className="mb-4 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-md text-sm">
+            {formError}
+          </div>
+        )}
+        <div className="mb-4 bg-gray-50 border border-gray-200 rounded-md px-3 py-2 text-sm break-words">
+          <p className="font-medium text-gray-900">{`${firstName || ''} ${lastName || ''}`.trim()}</p>
+          <p className="text-gray-600">{username}</p>
+          <p className="text-gray-600">{email}</p>
+        </div>
+        <p className="mb-4 text-sm text-gray-700">{message}</p>
+        <div className="flex justify-end space-x-3">
+          <button
+            type="button"
+            autoFocus
+            onClick={handleBackToForm}
+            disabled={creating}
+            className="px-4 py-2 text-gray-700 hover:text-gray-900 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Back
+          </button>
+          {!member && (
+            <button
+              type="button"
+              onClick={handleAddExistingStudent}
+              disabled={creating}
+              className="px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {creating ? 'Adding...' : 'Add to subject'}
+            </button>
+          )}
+        </div>
+      </>
+    );
+  };
 
   const renderStatusBadges = (member) => (
     <div className="flex items-center gap-1">
@@ -369,11 +461,7 @@ function SubjectMembersSection({ subject, isAdmin, canManage, managedAssignmentI
               </button>
             )}
             <button
-              onClick={() => {
-                setFormError('');
-                setNewUser({ ...emptyNewUser });
-                setShowCreateModal(true);
-              }}
+              onClick={openCreateModal}
               className="px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 transition-colors"
             >
               + Create User
@@ -442,100 +530,106 @@ function SubjectMembersSection({ subject, isAdmin, canManage, managedAssignmentI
         />
       )}
 
-      {/* Create User Modal */}
+      {/* Create User Modal — asks to add the student instead when they already have an account */}
       {showCreateModal && (
-        <Modal title="Create New User" onClose={() => setShowCreateModal(false)}>
-          <form onSubmit={handleCreateUser}>
-            {formError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-md text-sm">
-                {formError}
+        <Modal
+          title={existingStudent ? 'Student already has an account' : 'Create New User'}
+          onClose={closeCreateModal}
+        >
+          {existingStudent ? (
+            renderExistingStudent()
+          ) : (
+            <form onSubmit={handleCreateUser}>
+              {formError && (
+                <div className="mb-4 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-md text-sm">
+                  {formError}
+                </div>
+              )}
+              <div className="mb-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Username <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={newUser.username}
+                  onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  placeholder="Enter username"
+                />
               </div>
-            )}
-            <div className="mb-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Username <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={newUser.username}
-                onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                placeholder="Enter username"
-              />
-            </div>
-            <div className="mb-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Email <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="email"
-                required
-                value={newUser.email}
-                onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                placeholder="Enter email"
-              />
-            </div>
-            <div className="mb-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                First Name <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={newUser.firstName}
-                onChange={(e) => setNewUser({ ...newUser, firstName: e.target.value })}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                placeholder="Enter first name"
-              />
-            </div>
-            <div className="mb-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Last Name <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={newUser.lastName}
-                onChange={(e) => setNewUser({ ...newUser, lastName: e.target.value })}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                placeholder="Enter last name"
-              />
-            </div>
-            <div className="mb-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Student ID (Optional)</label>
-              <input
-                type="text"
-                value={newUser.studentId}
-                onChange={(e) => setNewUser({ ...newUser, studentId: e.target.value })}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                placeholder="Enter student ID"
-              />
-            </div>
-            <div className="mb-3 text-sm text-gray-500 bg-blue-50 border border-blue-200 rounded-md px-3 py-2">
-              The user will be enrolled in {subject.name}. Use Assign Group afterwards to place them in a group.
-            </div>
-            <div className="flex justify-end space-x-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCreateModal(false);
-                  setNewUser({ ...emptyNewUser });
-                }}
-                className="px-4 py-2 text-gray-700 hover:text-gray-900"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={creating}
-                className="px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {creating ? 'Creating...' : 'Create'}
-              </button>
-            </div>
-          </form>
+              <div className="mb-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Email <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={newUser.email}
+                  onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  placeholder="Enter email"
+                />
+              </div>
+              <div className="mb-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  First Name <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newUser.firstName}
+                  onChange={(e) => setNewUser({ ...newUser, firstName: e.target.value })}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  placeholder="Enter first name"
+                />
+              </div>
+              <div className="mb-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Last Name <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newUser.lastName}
+                  onChange={(e) => setNewUser({ ...newUser, lastName: e.target.value })}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  placeholder="Enter last name"
+                />
+              </div>
+              <div className="mb-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">Student ID (Optional)</label>
+                <input
+                  type="text"
+                  value={newUser.studentId}
+                  onChange={(e) => setNewUser({ ...newUser, studentId: e.target.value })}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  placeholder="Enter student ID"
+                />
+              </div>
+              <div className="mb-3 text-sm text-gray-500 bg-blue-50 border border-blue-200 rounded-md px-3 py-2">
+                The user will be enrolled in {subject.name}. Use Assign Group afterwards to place them in a group.
+              </div>
+              <div className="flex justify-end space-x-3">
+                <button
+                  type="button"
+                  onClick={closeCreateModal}
+                  disabled={creating}
+                  className="px-4 py-2 text-gray-700 hover:text-gray-900 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {creating ? 'Creating...' : 'Create'}
+                </button>
+              </div>
+            </form>
+          )}
         </Modal>
       )}
 

@@ -321,11 +321,11 @@ Pre-commit hooks (Husky + lint-staged) automatically apply Prettier and ESLint o
 
 ## Role System
 
-| Role                   | Capabilities                                                                                                                                                                                                                                                       |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Admin**              | Full access: manage subjects, assignments, groups, and users; lock group joining per assignment; enrol users in subjects; suspend/re-enable subject memberships; assign users to groups; bulk operations; the global Users page is Admin-only                      |
-| **Assignment Manager** | Scoped to managed assignments: create/edit/delete groups and assign subject members to groups; manages members (create, suspend/enable, setup emails) inside subjects where they manage an assignment, via the subject page; can suspend/enable regular users only |
-| **User**               | View own profile and enrolled subjects; self-join/leave one group per assignment (when join lock is off)                                                                                                                                                           |
+| Role                   | Capabilities                                                                                                                                                                                                                                                                     |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Admin**              | Full access: manage subjects, assignments, groups, and users; lock group joining per assignment; enrol users in subjects; suspend/re-enable subject memberships; assign users to groups; bulk operations; the global Users page is Admin-only                                    |
+| **Assignment Manager** | Scoped to managed assignments: create/edit/delete groups and assign subject members to groups; manages members (create, add by email, suspend/enable, setup emails) inside subjects where they manage an assignment, via the subject page; can suspend/enable regular users only |
+| **User**               | View own profile and enrolled subjects; self-join/leave one group per assignment (when join lock is off)                                                                                                                                                                         |
 
 ## Environment Variables Reference
 

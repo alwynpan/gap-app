@@ -393,31 +393,37 @@ List the members (enrolled users) of a subject. Suspended members are included, 
 
 ### `POST /api/subjects/:id/users`
 
-Enrol users in a subject.
+Enrol existing users in a subject. Their account details do not change.
 
-| Access | Admin |
-| ------ | ----- |
+| Access | Admin, or an AM managing an assignment in the subject (by `email` only) |
+| ------ | ----------------------------------------------------------------------- |
 
-**Request body**
+**Request body** — send one of these fields:
+
+| Field     | Type   | Notes                                                                            |
+| --------- | ------ | -------------------------------------------------------------------------------- |
+| `userIds` | UUID[] | Admin only. 1–2000 user IDs. All IDs must refer to existing users                |
+| `email`   | string | The full email address of one student account. Upper and lower case are the same |
 
 ```json
-{ "userIds": ["uuid1", "uuid2"] }
+{ "email": "jsmith@example.com" }
 ```
-
-1–2000 user IDs per request. All IDs must refer to existing users.
 
 **Response `200`**
 
 ```json
-{ "message": "Users added to subject", "added": 2 }
+{ "message": "1 user added to subject.", "added": 1, "alreadyEnrolled": 0, "suspended": 0 }
 ```
+
+A suspended member stays suspended and is counted in `suspended`.
 
 **Errors**
 
-| Code | Reason                         |
-| ---- | ------------------------------ |
-| 400  | One or more users do not exist |
-| 404  | Subject not found              |
+| Code | Reason                                                                                      |
+| ---- | ------------------------------------------------------------------------------------------- |
+| 400  | One or more users do not exist / both or neither of `userIds` and `email` sent              |
+| 403  | AM does not manage an assignment in the subject, or sent `userIds`                          |
+| 404  | Subject not found / no student account has this email (also the answer for a staff account) |
 
 ---
 
@@ -834,6 +840,16 @@ The `warning` field also tells you when the setup email was not sent. If both pr
 | 404  | Subject, assignment, or group not found                                   |
 | 409  | Duplicate username, email, or student ID                                  |
 
+If the new user is a student and the email belongs to a student account, the `409` response also says whose account it
+is. To enrol that student, use `POST /api/subjects/:id/users` with the email.
+
+```json
+{
+  "error": "Email already exists",
+  "existingStudent": { "username": "jsmith", "email": "jsmith@example.com", "firstName": "John", "lastName": "Smith" }
+}
+```
+
 ---
 
 ### `PUT /api/users/:id`
@@ -986,8 +1002,9 @@ Up to 2000 IDs per request. Cannot include your own account.
 
 Bulk-import users from a parsed CSV payload into a target subject. Accounts are created in `pending` status. Every
 created, overwritten or existing user in the payload is enrolled in the target subject. Existing users are matched by
-username. Rows for admin and assignment manager accounts are returned in `errors`. If the caller is an AM, rows for
-existing users outside the AM's managed subjects are also returned in `errors`.
+username. Rows for admin and assignment manager accounts are returned in `errors`. If the caller is an AM and an
+existing user is outside the AM's managed subjects, the email in the row must match the account. If it does not, the row
+is returned in `errors`.
 
 | Access | AM+ — AMs may only import into subjects containing an assignment they manage, and cannot use `overwrite` |
 | ------ | -------------------------------------------------------------------------------------------------------- |

@@ -603,7 +603,7 @@ describe('Users Routes', () => {
       await handlers['/users_post']({ body: { ...validCreateBody, username: 'existing' } }, mockReply);
 
       expect(mockReply.code).toHaveBeenCalledWith(409);
-      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Username already exists' });
+      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Username already exists with a different email address' });
     });
 
     it('rejects when email already exists', async () => {
