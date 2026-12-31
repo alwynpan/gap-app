@@ -306,6 +306,18 @@ describe('GET /api/users/:id', () => {
     });
   });
 
+  it('assignment manager can still view a student who is suspended in a subject they manage', async () => {
+    const suspended = await createUser({ username: 'suspscope', email: 'suspscope@test.com' });
+    await addUserToSubject(suspended.id, subject1.id, false);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/users/${suspended.id}`,
+      headers: { authorization: `Bearer ${amToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
   it('assignment manager is refused a user outside their managed subjects', async () => {
     const outsider = await createUser({ username: 'outsider', email: 'outsider@test.com', role: 'user' });
     await addUserToSubject(outsider.id, subject2.id);
@@ -822,43 +834,41 @@ describe('PUT /api/users/:id', () => {
     expect(JSON.parse(res.body).error).toMatch(/username/i);
   });
 
-  it('AM can edit a user enrolled in a managed subject; out-of-scope user returns 403', async () => {
-    const inScope = await createUser({ username: 'inscope', email: 'inscope@test.com' });
-    await addUserToSubject(inScope.id, subject1.id);
-    const outScope = await createUser({ username: 'outscope', email: 'outscope@test.com' });
-    await addUserToSubject(outScope.id, subject2.id);
+  // One account serves all of a student's subjects, so the manager of one must not change it.
+  it('AM cannot edit the account of a student they manage', async () => {
+    const student = await createUser({ username: 'shared', email: 'shared@test.com', studentId: 'S-1' });
+    await addUserToSubject(student.id, subject1.id);
+    const stored = async () => (await getPool().query('SELECT * FROM users WHERE id = $1', [student.id])).rows[0];
+    const before = await stored();
 
-    const okRes = await app.inject({
-      method: 'PUT',
-      url: `/api/users/${inScope.id}`,
-      headers: { authorization: `Bearer ${amToken}` },
-      payload: { email: 'inscope-new@test.com', firstName: 'In', lastName: 'Scope' },
-    });
-    expect(okRes.statusCode).toBe(200);
-    expect(JSON.parse(okRes.body).user.email).toBe('inscope-new@test.com');
-
-    const forbidden = await app.inject({
-      method: 'PUT',
-      url: `/api/users/${outScope.id}`,
-      headers: { authorization: `Bearer ${amToken}` },
-      payload: { email: 'outscope-new@test.com', firstName: 'Out', lastName: 'Scope' },
-    });
-    expect(forbidden.statusCode).toBe(403);
-    expect(JSON.parse(forbidden.body).error).toBe('Forbidden: user is not in a subject you manage');
+    for (const payload of [
+      { email: 'am1-owned@test.com' },
+      { firstName: 'Changed' },
+      { lastName: 'Changed' },
+      { studentId: 'S-2' },
+      { studentId: null },
+    ]) {
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/users/${student.id}`,
+        headers: { authorization: `Bearer ${amToken}` },
+        payload,
+      });
+      expect(res.statusCode).toBe(403);
+      expect(JSON.parse(res.body).error).toBe('Forbidden: You can only edit your own profile');
+    }
+    expect(await stored()).toEqual(before);
   });
 
-  it('AM can still edit a user whose managed-subject membership is suspended (includeDisabled scope)', async () => {
-    const suspended = await createUser({ username: 'suspscope', email: 'suspscope@test.com' });
-    await addUserToSubject(suspended.id, subject1.id, false);
-
+  it('AM can change their own email', async () => {
     const res = await app.inject({
       method: 'PUT',
-      url: `/api/users/${suspended.id}`,
+      url: `/api/users/${am1.id}`,
       headers: { authorization: `Bearer ${amToken}` },
-      payload: { email: 'suspscope-new@test.com', firstName: 'Still', lastName: 'Editable' },
+      payload: { email: 'am1-new@test.com' },
     });
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body).user.email).toBe('suspscope-new@test.com');
+    expect(JSON.parse(res.body).user.email).toBe('am1-new@test.com');
   });
 
   it('AM cannot enable or disable accounts; admin can', async () => {
@@ -872,7 +882,7 @@ describe('PUT /api/users/:id', () => {
       payload: { email: u.email, firstName: 'A', lastName: 'M', enabled: false },
     });
     expect(amRes.statusCode).toBe(403);
-    expect(JSON.parse(amRes.body).error).toBe('Only admins can enable or disable accounts');
+    expect(JSON.parse(amRes.body).error).toBe('Forbidden: You can only edit your own profile');
 
     const adminRes = await app.inject({
       method: 'PUT',
@@ -886,7 +896,6 @@ describe('PUT /api/users/:id', () => {
 
   it('AM cannot escalate a user role; admin can change roles', async () => {
     const u = await createUser({ username: 'rolechange', email: 'rolechange@test.com' });
-    // The target must be enrolled in a subject the AM manages, or the AM gets 403
     await addUserToSubject(u.id, subject1.id);
 
     const amRes = await app.inject({
@@ -895,7 +904,7 @@ describe('PUT /api/users/:id', () => {
       headers: { authorization: `Bearer ${amToken}` },
       payload: { email: u.email, firstName: 'No', lastName: 'Change', role: 'admin' },
     });
-    expect(amRes.statusCode).toBe(200);
+    expect(amRes.statusCode).toBe(403);
     let getRes = await app.inject({
       method: 'GET',
       url: `/api/users/${u.id}`,
@@ -1364,23 +1373,129 @@ describe('POST /api/users/import', () => {
     expect(rows.rows[0].c).toBe(2);
   });
 
-  it('skips existing users when conflictAction=skip', async () => {
-    await createUser({ username: 'existing', email: 'existing@test.com' });
-    const res = await app.inject({
+  const importUsers = (token, users, options = {}) =>
+    app.inject({
       method: 'POST',
       url: '/api/users/import',
-      headers: { authorization: `Bearer ${adminToken}` },
-      payload: {
-        users: [{ username: 'existing', email: 'existing@test.com', firstName: 'E', lastName: 'X' }],
-        subjectId: subject1.id,
-        conflictAction: 'skip',
-        sendSetupEmail: false,
-      },
+      headers: { authorization: `Bearer ${token}` },
+      payload: { users, subjectId: subject1.id, conflictAction: 'skip', sendSetupEmail: false, ...options },
     });
+
+  const membershipOf = async (userId, subjectId) => {
+    const { rows } = await getPool().query('SELECT enabled FROM user_subjects WHERE user_id = $1 AND subject_id = $2', [
+      userId,
+      subjectId,
+    ]);
+    return rows[0] || null;
+  };
+
+  it('skip adds an existing student to the subject and leaves their details alone', async () => {
+    const existing = await createUser({
+      username: 'existing',
+      email: 'existing@test.com',
+      firstName: 'Real',
+      lastName: 'Name',
+      studentId: 'S900',
+    });
+    await addUserToSubject(existing.id, subject2.id);
+
+    const res = await importUsers(adminToken, [
+      { username: 'brandnew', email: 'brandnew@test.com', firstName: 'Brand', lastName: 'New' },
+      { username: 'Existing', email: 'other@test.com', firstName: 'E', lastName: 'X' },
+    ]);
+
     expect(res.statusCode).toBe(200);
-    const body = JSON.parse(res.body);
-    expect(body.skipped).toBe(1);
-    expect(body.imported).toBe(0);
+    expect(JSON.parse(res.body)).toEqual({
+      imported: 1,
+      enrolled: 1,
+      skipped: 0,
+      suspended: 0,
+      errors: [],
+      emailErrors: [],
+    });
+    expect(await membershipOf(existing.id, subject1.id)).toEqual({ enabled: true });
+    expect(await membershipOf(existing.id, subject2.id)).toEqual({ enabled: true });
+
+    const { rows } = await getPool().query('SELECT email, first_name, last_name, student_id FROM users WHERE id = $1', [
+      existing.id,
+    ]);
+    expect(rows[0]).toEqual({
+      email: 'existing@test.com',
+      first_name: 'Real',
+      last_name: 'Name',
+      student_id: 'S900',
+    });
+  });
+
+  it.each(['skip', 'overwrite'])('%s reports a suspended student and does not re-enable them', async (action) => {
+    const suspended = await createUser({ username: 'paused', email: 'paused@test.com' });
+    await addUserToSubject(suspended.id, subject1.id, false);
+
+    const res = await importUsers(
+      adminToken,
+      [
+        { username: 'user1', email: 'user1@test.com', firstName: 'User', lastName: 'One' },
+        { username: 'paused', email: 'paused@test.com', firstName: 'Paused', lastName: 'Student' },
+      ],
+      { conflictAction: action }
+    );
+
+    expect(res.statusCode).toBe(200);
+    const kept = action === 'skip' ? 2 : 0;
+    expect(JSON.parse(res.body)).toMatchObject({ imported: 2 - kept, enrolled: 0, skipped: kept, suspended: 1 });
+    expect(await membershipOf(suspended.id, subject1.id)).toEqual({ enabled: false });
+  });
+
+  it('counts an existing student once when the payload repeats them', async () => {
+    await createUser({ username: 'twice', email: 'twice@test.com' });
+    const row = { username: 'twice', email: 'twice@test.com', firstName: 'T', lastName: 'W' };
+
+    const res = await importUsers(adminToken, [row, row]);
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({ imported: 0, enrolled: 1, skipped: 0 });
+  });
+
+  it('skip does not add staff accounts to the subject and says why', async () => {
+    const tutor = await createUser({ username: 'tutor', email: 'tutor@test.com', role: 'assignment_manager' });
+
+    const res = await importUsers(adminToken, [
+      { username: 'tutor', email: 'tutor@test.com', firstName: 'T', lastName: 'U' },
+    ]);
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({
+      imported: 0,
+      enrolled: 0,
+      skipped: 0,
+      errors: [{ row: 1, identifier: 'tutor', reason: expect.stringMatching(/assignment manager/i) }],
+    });
+    expect(await membershipOf(tutor.id, subject1.id)).toBeNull();
+  });
+
+  it('skip lets an AM add only students who are already in a subject they manage', async () => {
+    const subject3 = await createSubject({ name: 'Subject3' });
+    const assignment3 = await createAssignment({ subjectId: subject3.id, name: 'A3' });
+    await assignManager(am1.id, assignment3.id);
+    const inScope = await createUser({ username: 'inscope', email: 'inscope@test.com' });
+    await addUserToSubject(inScope.id, subject3.id);
+    const outsider = await createUser({ username: 'outsider', email: 'outsider@test.com' });
+    await addUserToSubject(outsider.id, subject2.id);
+
+    const res = await importUsers(amToken, [
+      { username: 'inscope', email: 'inscope@test.com', firstName: 'In', lastName: 'Scope' },
+      { username: 'outsider', email: 'outsider@test.com', firstName: 'Out', lastName: 'Sider' },
+    ]);
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({
+      imported: 0,
+      enrolled: 1,
+      skipped: 0,
+      errors: [{ row: 2, identifier: 'outsider', reason: expect.stringMatching(/subjects you manage/i) }],
+    });
+    expect(await membershipOf(inScope.id, subject1.id)).toEqual({ enabled: true });
+    expect(await membershipOf(outsider.id, subject1.id)).toBeNull();
   });
 
   it('overwrites existing users when conflictAction=overwrite and enrols them', async () => {
@@ -1407,36 +1522,108 @@ describe('POST /api/users/import', () => {
     expect(rows.rows[0].c).toBe(1);
   });
 
-  it('AM cannot overwrite an existing account from outside their managed subjects', async () => {
-    const db = getPool();
-    const victim = await createUser({ username: 'victim1', email: 'victim1@test.com', role: 'user' });
-    await addUserToSubject(victim.id, subject2.id); // AM manages subject1 only
+  describe('overwrite and student IDs', () => {
+    const studentIdOf = async (userId) =>
+      (await getPool().query('SELECT student_id FROM users WHERE id = $1', [userId])).rows[0].student_id;
+    const base = { firstName: 'New', lastName: 'Name' };
+    let withId;
+    let withoutId;
 
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/users/import',
-      headers: { authorization: `Bearer ${amToken}` },
-      payload: {
-        users: [{ username: 'victim1', email: 'attacker@evil.test', firstName: 'Taken', lastName: 'Over' }],
-        subjectId: subject1.id,
-        conflictAction: 'overwrite',
-        sendSetupEmail: false,
-      },
+    beforeEach(async () => {
+      withId = await createUser({ username: 'withid', email: 'withid@test.com', studentId: 'OLD-1' });
+      withoutId = await createUser({ username: 'withoutid', email: 'withoutid@test.com', studentId: 'OLD-2' });
     });
 
-    expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body).imported).toBe(0);
+    const overwrite = (options) =>
+      importUsers(
+        adminToken,
+        [
+          { ...base, username: 'withid', email: 'withid@test.com', studentId: 'NEW-1' },
+          { ...base, username: 'withoutid', email: 'withoutid@test.com' },
+        ],
+        { conflictAction: 'overwrite', ...options }
+      );
 
-    // The address must be untouched — owning it is what makes a reset a takeover.
-    const after = await db.query('SELECT email FROM users WHERE id = $1', [victim.id]);
-    expect(after.rows[0].email).toBe('victim1@test.com');
+    it('keeps every saved student ID unless replacing them is confirmed', async () => {
+      const res = await overwrite();
+      expect(JSON.parse(res.body)).toMatchObject({ imported: 2, errors: [] });
+      expect(await studentIdOf(withId.id)).toBe('OLD-1');
+      expect(await studentIdOf(withoutId.id)).toBe('OLD-2');
+    });
 
-    // And the import must not have enrolled them to justify itself after the fact.
-    const enrolled = await db.query(
-      'SELECT COUNT(*)::int AS c FROM user_subjects WHERE user_id = $1 AND subject_id = $2',
-      [victim.id, subject1.id]
+    it('replaces student IDs, and removes those missing from the file, when confirmed', async () => {
+      const res = await overwrite({ replaceStudentIds: true });
+      expect(JSON.parse(res.body)).toMatchObject({ imported: 2, errors: [] });
+      expect(await studentIdOf(withId.id)).toBe('NEW-1');
+      expect(await studentIdOf(withoutId.id)).toBeNull();
+    });
+
+    it('never touches student IDs when existing users keep their details', async () => {
+      await overwrite({ conflictAction: 'skip', replaceStudentIds: true });
+      expect(await studentIdOf(withId.id)).toBe('OLD-1');
+      expect(await studentIdOf(withoutId.id)).toBe('OLD-2');
+    });
+
+    it('rejects a replaceStudentIds value that is not a boolean', async () => {
+      const res = await overwrite({ replaceStudentIds: 'false' });
+      expect(res.statusCode).toBe(400);
+      expect(await studentIdOf(withoutId.id)).toBe('OLD-2');
+    });
+  });
+
+  describe('overwrite and missing names', () => {
+    const importOnlyOneName = async (options) => {
+      await createUser({ username: 'nofirst', email: 'nofirst@test.com', firstName: 'Ann', lastName: 'Old' });
+      await createUser({ username: 'nolast', email: 'nolast@test.com', firstName: 'Old', lastName: 'Lee' });
+      const res = await importUsers(
+        adminToken,
+        [
+          { username: 'nofirst', email: 'nofirst@test.com', lastName: 'New' },
+          { username: 'nolast', email: 'nolast@test.com', firstName: 'New' },
+        ],
+        { conflictAction: 'overwrite', ...options }
+      );
+      const { rows } = await getPool().query(
+        "SELECT first_name, last_name FROM users WHERE username IN ('nofirst', 'nolast') ORDER BY username"
+      );
+      return { res, names: rows.map((r) => `${r.first_name} ${r.last_name}`) };
+    };
+
+    it('keeps the saved name unless clearing it is confirmed', async () => {
+      const { res, names } = await importOnlyOneName();
+      expect(JSON.parse(res.body)).toMatchObject({ imported: 2, errors: [] });
+      expect(names).toEqual(['Ann New', 'New Lee']);
+    });
+
+    it('replaces the saved name with "-" when confirmed', async () => {
+      const { res, names } = await importOnlyOneName({ clearMissingNames: true });
+      expect(JSON.parse(res.body)).toMatchObject({ imported: 2, errors: [] });
+      expect(names).toEqual(['- New', 'New -']);
+    });
+
+    it('rejects a clearMissingNames value that is not a boolean', async () => {
+      const { res, names } = await importOnlyOneName({ clearMissingNames: 'false' });
+      expect(res.statusCode).toBe(400);
+      expect(names).toEqual(['Ann Old', 'Old Lee']);
+    });
+  });
+
+  it('AM cannot overwrite accounts, even those of students they manage', async () => {
+    const before = (await getPool().query('SELECT * FROM users WHERE id = $1', [user1.id])).rows[0];
+
+    const res = await importUsers(
+      amToken,
+      [
+        { username: 'user1', email: 'am1-owned@test.com', firstName: 'New', lastName: 'Name' },
+        { username: 'brandnew', email: 'brandnew@test.com', firstName: 'Brand', lastName: 'New' },
+      ],
+      { conflictAction: 'overwrite', replaceStudentIds: true }
     );
-    expect(enrolled.rows[0].c).toBe(0);
+
+    expect(res.statusCode).toBe(403);
+    expect(JSON.parse(res.body).error).toBe('Forbidden: Only admins can overwrite existing accounts');
+    const { rows } = await getPool().query("SELECT * FROM users WHERE username IN ('user1', 'brandnew')");
+    expect(rows).toEqual([before]);
   });
 
   it('imports users and lists the setup emails that could not be delivered', async () => {
@@ -1453,33 +1640,12 @@ describe('POST /api/users/import', () => {
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body)).toEqual({
       imported: 1,
+      enrolled: 0,
       skipped: 0,
+      suspended: 0,
       errors: [],
       emailErrors: [{ row: 1, identifier: 'impmail', reason: 'Email not sent: SMTP is not configured' }],
     });
-  });
-
-  it('AM cannot overwrite a peer assignment manager via import', async () => {
-    const db = getPool();
-    const peer = await createUser({ username: 'peeram', email: 'peeram@test.com', role: 'assignment_manager' });
-    await addUserToSubject(peer.id, subject1.id); // inside the caller's scope
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/users/import',
-      headers: { authorization: `Bearer ${amToken}` },
-      payload: {
-        users: [{ username: 'peeram', email: 'stolen@evil.test', firstName: 'P', lastName: 'A' }],
-        subjectId: subject1.id,
-        conflictAction: 'overwrite',
-        sendSetupEmail: false,
-      },
-    });
-
-    expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body).imported).toBe(0);
-    const after = await db.query('SELECT email FROM users WHERE id = $1', [peer.id]);
-    expect(after.rows[0].email).toBe('peeram@test.com');
   });
 
   it('cannot overwrite admin account via import', async () => {

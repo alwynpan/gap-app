@@ -173,8 +173,9 @@ Setting up a new teaching period follows this order:
 5. **Assign users to groups** — let students self-join from their Dashboard, assign them manually, or import a CSV of
    user→group mappings per assignment.
 
-Optionally, create **Assignment Manager** accounts and give them assignments to manage — they can then run steps 3–5 for
-their assignments.
+Optionally, create **Assignment Manager** accounts and give them assignments to manage (see
+[Choosing the managers of an assignment](#choosing-the-managers-of-an-assignment-admin-only)) — they can then run steps
+3–5 for their assignments.
 
 ---
 
@@ -200,6 +201,16 @@ assignment to open its groups.
 2. Click **+ Create Assignment**.
 3. Enter the assignment name (unique within the subject).
 4. Click **Create**.
+
+#### Choosing the managers of an assignment (Admin only)
+
+1. Open the subject.
+2. Click the **Assignment Managers** icon on the assignment's row.
+3. Select each account that must manage the assignment. Clear each account that must not.
+4. Click **Save**.
+
+The list shows only accounts with the **Assignment Manager** role. If an account is not in the list, change its role on
+the Users page first. If no account is selected, only Admins can manage the assignment.
 
 #### Deleting a subject or assignment (Admin only) — typed confirmation
 
@@ -328,16 +339,16 @@ again later.
 
 **What can be edited**
 
-| Field             | Who can change it              |
-| ----------------- | ------------------------------ |
-| Email             | Admin, AM, the user themselves |
-| First / last name | Admin, AM, the user themselves |
-| Student ID        | Admin, AM, the user themselves |
-| Role              | Admin only                     |
-| Enabled           | Admin only                     |
+| Field             | Who can change it          |
+| ----------------- | -------------------------- |
+| Email             | Admin, the user themselves |
+| First / last name | Admin, the user themselves |
+| Student ID        | Admin, the user themselves |
+| Role              | Admin only                 |
+| Enabled           | Admin only                 |
 
-> **Assignment Manager scope:** AMs can only edit users enrolled in a subject where they manage an assignment (editing
-> their own profile is always allowed), and cannot edit admin accounts.
+> AMs can edit only their own profile. A student has one account for all their subjects, so a change to the account
+> shows in each subject. If a student's details are wrong, ask the student or an Admin to correct them.
 
 Subject enrolment and group placement are managed separately — see **Manage Subjects** and **Assign Group** below.
 
@@ -421,23 +432,36 @@ existing members.
 
 #### Importing users (Users page, Admin only)
 
-The user import wizard imports accounts **into a target subject** — every imported user is enrolled in that subject. The
-wizard lives on the Admin-only Users page; Assignment Managers create users individually from a subject's Members
-section instead.
+The user import wizard imports accounts **into a target subject** — new and existing students in the file are enrolled
+in that subject. The wizard lives on the Admin-only Users page; Assignment Managers create users individually from a
+subject's Members section instead.
 
 1. Click the **Import** (upload) icon in the toolbar on the Users page.
-2. Upload a CSV file. Required columns: `username`, `email`, `firstName` (or `first_name`), `lastName` (or `last_name`).
-   Optional: `studentId`.
+2. Upload a CSV file. Required columns: `username`, `email`, and at least one name column: `firstName` (or
+   `first_name`), `lastName` (or `last_name`), or a full name. Optional: `studentId`. If a first or last name is
+   missing, the system saves `-` in its place for a new account.
 3. Review the column mapping and preview.
 4. Select the **target subject** the users will be enrolled in.
-5. Choose a **conflict action**:
-   - **Skip** — skip rows where the username already exists
-   - **Overwrite** — update existing users with the new data (and enrol them in the target subject)
+5. Choose what to do with users who already exist (matched by username). Both options enrol them in the target subject:
+   - **Keep their details** — do not change the account
+   - **Overwrite** — replace the email and names with the values from the file. Details that are missing from the file
+     stay the same, unless you select one of these options. The page shows how many students each option changes:
+     - **Replace student IDs too** — write the student IDs from the file. A student who has no ID in the file loses
+       their saved ID. Use this to remove student IDs that the system must not keep. If you do not select this option,
+       all saved student IDs stay the same.
+     - **Clear names missing from the file** — if the file has only a first or last name for a student, the system
+       replaces the other name with `-`.
 6. Toggle **Send setup email** if new users should receive setup links.
 7. Click **Import**.
 
-A results summary shows how many were imported, skipped, and any row-level errors. It also lists the users whose setup
-email was not sent.
+A results summary shows how many accounts were imported (created or overwritten) and any row-level errors. If you chose
+**Keep their details**, it also shows how many existing students were added to the subject and how many were already in
+it. It also lists the users whose setup email was not sent.
+
+> Admin and Assignment Manager accounts are not imported. A student who is suspended in the subject stays suspended, and
+> the summary shows how many there are.
+
+> **Overwrite** changes the student's account, so the new details show in all the student's subjects.
 
 #### Importing group mappings (Import Group Mappings page)
 

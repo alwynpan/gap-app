@@ -147,8 +147,7 @@ const importUserRowSchema = z
     username: usernameSchema,
     email: emailSchema,
     // firstName and lastName are individually optional: missing/empty values are
-    // allowed as long as at least one is provided. The missing field is defaulted
-    // to '-' after validation.
+    // allowed as long as at least one is provided. A missing name comes back as ''.
     firstName: z
       .preprocess(
         (v) => (v === null || v === undefined ? '' : String(v).trim()),
@@ -165,12 +164,7 @@ const importUserRowSchema = z
   })
   .refine(({ firstName, lastName }) => firstName.length > 0 || lastName.length > 0, {
     message: 'At least one of first name or last name is required',
-  })
-  .transform(({ firstName, lastName, ...rest }) => ({
-    ...rest,
-    firstName: firstName || '-',
-    lastName: lastName || '-',
-  }));
+  });
 
 const importGroupMappingRowSchema = z.object({
   email: emailSchema,

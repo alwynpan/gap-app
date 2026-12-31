@@ -110,16 +110,19 @@ pnpm --filter gap-frontend lint:fix     # Auto-fix frontend lint issues
   frontend `/users` + `/users/import` routes) are admin-only.
 - **Assignment Manager** — Scoped via `assignment_managers`: create/update/delete groups and assign subject members to
   groups only in managed assignments; manages members per subject (create, suspend/enable, setup emails) only for
-  subjects containing an assignment they manage — same scope applies to `PUT /users/:id`; setting `enabled` there is
-  admin-only
+  subjects containing an assignment they manage; cannot edit another user's account
 - **User** — View own profile/subjects; self join/leave one group per assignment within enrolled subjects (the parent
   assignment's join lock applies)
 
-Assignment managers may only edit users whose role is `user`; editing a peer manager is refused (it would let them
-capture that peer's password reset). `GET /users/:id` applies the same managed-subject scope as `PUT /users/:id`. Bulk
-import with `conflictAction: 'overwrite'` may only overwrite accounts already inside the caller's managed subjects
-before the request, so the import's own enrolment cannot manufacture authorization. Immediate group placement on
-`POST /users` requires managing that exact assignment, not merely one in the same subject.
+Only admins may change someone else's account. One account serves all of a student's subjects, and whoever owns its
+email can reset its password, so `PUT /users/:id` and an overwrite import (`conflictAction: 'overwrite'`) return 403 to
+assignment managers; everyone can still edit their own profile. An overwrite import changes student IDs only with
+`replaceStudentIds: true`, which also removes an ID missing from the file (kept so admins can purge that personal data);
+a missing first or last name becomes `-` only with `clearMissingNames: true`. `GET /users/:id` lets an assignment
+manager view users in their managed subjects. Bulk import enrols existing users with both `conflictAction` values, but
+an assignment manager may only enrol accounts already inside their managed subjects before the request, so the import's
+own enrolment cannot manufacture authorization. Immediate group placement on `POST /users` requires managing that exact
+assignment, not merely one in the same subject.
 
 Only users with the `user` role can be group members. `UserGroup.assignUserToGroup` enforces this for every caller, and
 `User.update` deletes a user's group memberships when their role changes to a staff role. Staff already in a group can

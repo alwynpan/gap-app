@@ -298,11 +298,177 @@ describe('ImportUsers page', () => {
       expect(badges.length).toBeGreaterThan(0);
     });
 
-    it('highlights existing users with "Existing – skip" badge by default', async () => {
+    it('marks existing users as keeping their details by default', async () => {
       await goToPreview({
         existingUsers: [{ username: 'jdoe', email: 'jdoe@test.com', role_name: 'user' }],
       });
-      expect(screen.getByText('Existing – skip')).toBeInTheDocument();
+      expect(screen.getByText('Existing – keep details')).toBeInTheDocument();
+      expect(screen.getByText('1 existing')).toBeInTheDocument();
+    });
+
+    it('can import a file in which every user already exists', async () => {
+      api.post.mockResolvedValue({ data: { imported: 0, enrolled: 2, skipped: 0, suspended: 0, errors: [] } });
+      await goToPreview({
+        existingUsers: [
+          { username: 'jdoe', email: 'jdoe@test.com', role_name: 'user' },
+          { username: 'jane', email: 'jane@test.com', role_name: 'user' },
+        ],
+      });
+      await chooseSubject();
+      await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+
+      expect(await screen.findByText('0 imported · 2 existing added · 0 already in subject')).toBeInTheDocument();
+      const [, payload] = api.post.mock.calls[0];
+      expect(payload.conflictAction).toBe('skip');
+      expect(payload.users.map((u) => u.username)).toEqual(['jdoe', 'jane']);
+    });
+
+    it('does not report subject membership counts after an overwrite', async () => {
+      api.post.mockResolvedValue({ data: { imported: 2, enrolled: 0, skipped: 0, suspended: 0, errors: [] } });
+      await goToPreview({
+        existingUsers: [{ username: 'jdoe', email: 'jdoe@test.com', role_name: 'user' }],
+      });
+      await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+      await chooseSubject();
+      await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+
+      expect(await screen.findByText('2 imported')).toBeInTheDocument();
+      expect(screen.queryByText(/already in subject/)).not.toBeInTheDocument();
+    });
+
+    describe('Replacing student IDs', () => {
+      const existingUsers = [
+        { id: 'u1', username: 'jdoe', email: 'jdoe@test.com', role_name: 'user', student_id: 'S1' },
+        { id: 'u2', username: 'jane', email: 'jane@test.com', role_name: 'user', student_id: 'S2' },
+        { id: 'u3', username: 'someone', email: 'someone@test.com', role_name: 'user', student_id: 'S3' },
+      ];
+      // jdoe has an ID in the file and jane has none
+      const csv =
+        'username,email,firstName,lastName,studentId\njdoe,jdoe@test.com,John,Doe,S9\njane,jane@test.com,Jane,Smith,';
+      const replaceBox = () => screen.queryByRole('checkbox', { name: /replace student ids/i });
+      const sentFlag = async () => {
+        api.post.mockResolvedValue({ data: { imported: 2, enrolled: 0, skipped: 0, suspended: 0, errors: [] } });
+        await chooseSubject();
+        await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+        await screen.findByText('Import Complete');
+        return api.post.mock.calls[0][1].replaceStudentIds;
+      };
+
+      it('is offered only when overwriting, and is off by default', async () => {
+        await goToPreview({ existingUsers, csv });
+        expect(replaceBox()).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+        expect(replaceBox()).not.toBeChecked();
+        expect(screen.queryByText(/will be removed/)).not.toBeInTheDocument();
+        expect(await sentFlag()).toBe(false);
+      });
+
+      it('says how many saved IDs will be removed before it is sent', async () => {
+        await goToPreview({ existingUsers, csv });
+        await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+        await userEvent.click(replaceBox());
+        expect(screen.getByText(/1 student has no ID in this file/)).toBeInTheDocument();
+        expect(await sentFlag()).toBe(true);
+      });
+
+      it('is not sent when the user goes back to keeping details', async () => {
+        await goToPreview({ existingUsers, csv });
+        await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+        await userEvent.click(replaceBox());
+        await userEvent.click(screen.getByRole('radio', { name: /keep their details/i }));
+        expect(await sentFlag()).toBe(false);
+      });
+
+      it('drops a student whose ID is repeated in the file only when replacing', async () => {
+        await goToPreview({ existingUsers, csv: `${csv}S9` });
+        await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+        await userEvent.click(replaceBox());
+        expect(screen.getByText('Duplicate in file')).toBeInTheDocument();
+        await userEvent.click(replaceBox());
+        expect(screen.queryByText('Duplicate in file')).not.toBeInTheDocument();
+        await sentFlag();
+        expect(api.post.mock.calls[0][1].users.map((u) => u.username)).toEqual(['jdoe', 'jane']);
+      });
+
+      it('still drops a new account whose ID is repeated in the file', async () => {
+        await goToPreview({ existingUsers: [], csv: `${csv}s9` });
+        expect(screen.getByText('Duplicate in file')).toBeInTheDocument();
+        await sentFlag();
+        expect(api.post.mock.calls[0][1].users.map((u) => u.username)).toEqual(['jdoe']);
+      });
+
+      it('treats an ID that belongs to someone else as a conflict only when replacing', async () => {
+        await goToPreview({ existingUsers, csv: csv.replace('S9', 'S3') });
+        await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+        expect(screen.queryByText('Conflict (email/ID taken)')).not.toBeInTheDocument();
+        await userEvent.click(replaceBox());
+        expect(screen.getByText('Conflict (email/ID taken)')).toBeInTheDocument();
+      });
+    });
+
+    describe('Clearing missing names', () => {
+      const existingUsers = [
+        { id: 'u1', username: 'jdoe', email: 'jdoe@test.com', role_name: 'user', first_name: 'John', last_name: 'Doe' },
+        { id: 'u2', username: 'jane', email: 'jane@test.com', role_name: 'user', first_name: 'Jane', last_name: '-' },
+      ];
+      // Neither row has a last name, and jane has none saved either
+      const csv = 'username,email,firstName\njdoe,jdoe@test.com,Johnny\njane,jane@test.com,Janet';
+      const clearBox = () => screen.queryByRole('checkbox', { name: /clear names missing from the file/i });
+      const sentFlag = async () => {
+        api.post.mockResolvedValue({ data: { imported: 2, enrolled: 0, skipped: 0, suspended: 0, errors: [] } });
+        await chooseSubject();
+        await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+        await screen.findByText('Import Complete');
+        return api.post.mock.calls[0][1].clearMissingNames;
+      };
+
+      it('is offered only when overwriting, and is off by default', async () => {
+        await goToPreview({ existingUsers, csv });
+        expect(clearBox()).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+        expect(clearBox()).not.toBeChecked();
+        expect(screen.queryByText(/saved name will be/)).not.toBeInTheDocument();
+        expect(await sentFlag()).toBe(false);
+      });
+
+      it('counts only students who will lose a saved name before it is sent', async () => {
+        await goToPreview({ existingUsers, csv });
+        await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+        await userEvent.click(clearBox());
+        expect(screen.getByText(/1 student has a name missing in this file/)).toBeInTheDocument();
+        expect(await sentFlag()).toBe(true);
+      });
+
+      it('is not sent when the user goes back to keeping details', async () => {
+        await goToPreview({ existingUsers, csv });
+        await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+        await userEvent.click(clearBox());
+        await userEvent.click(screen.getByRole('radio', { name: /keep their details/i }));
+        expect(await sentFlag()).toBe(false);
+      });
+    });
+
+    it('describes the import that was sent, even if the option changes before it finishes', async () => {
+      let finishImport;
+      api.post.mockReturnValue(new Promise((resolve) => (finishImport = resolve)));
+      await goToPreview({
+        existingUsers: [{ username: 'jdoe', email: 'jdoe@test.com', role_name: 'user' }],
+      });
+      await chooseSubject();
+      await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+      await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+      await act(async () => finishImport({ data: { imported: 1, enrolled: 1, skipped: 0, suspended: 0, errors: [] } }));
+
+      expect(await screen.findByText('1 imported · 1 existing added · 0 already in subject')).toBeInTheDocument();
+    });
+
+    it.each(['admin', 'assignment_manager'])('cannot import a file that holds only a %s account', async (role_name) => {
+      await goToPreview({
+        existingUsers: [{ username: 'jdoe', email: 'jdoe@test.com', role_name }],
+        csv: 'username,email,firstName,lastName\njdoe,jdoe@test.com,John,Doe',
+      });
+      expect(screen.getByText('Staff account – not imported')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
     });
 
     it('shows "Existing – overwrite" badge when conflictAction is overwrite', async () => {
@@ -313,12 +479,12 @@ describe('ImportUsers page', () => {
       expect(screen.getByText('Existing – overwrite')).toBeInTheDocument();
     });
 
-    it('shows "Protected – cannot overwrite" badge for admin/assignment_manager accounts', async () => {
+    it('marks staff accounts as not imported when overwriting', async () => {
       await goToPreview({
         existingUsers: [{ username: 'jdoe', email: 'jdoe@test.com', role_name: 'admin' }],
       });
       await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
-      expect(screen.getByText('Protected – cannot overwrite')).toBeInTheDocument();
+      expect(screen.getByText('Staff account – not imported')).toBeInTheDocument();
     });
 
     it('shows "Missing" badge when both firstName and lastName cells are empty', async () => {
@@ -479,8 +645,8 @@ describe('ImportUsers page', () => {
   // ── Step 4: Result ─────────────────────────────────────────────────────────
 
   describe('Step 4 — Result', () => {
-    async function goToResult({ imported = 2, skipped = 0, errors = [] } = {}) {
-      api.post.mockResolvedValue({ data: { imported, skipped, errors } });
+    async function goToResult({ imported = 2, enrolled = 0, skipped = 0, suspended = 0, errors = [] } = {}) {
+      api.post.mockResolvedValue({ data: { imported, enrolled, skipped, suspended, errors } });
       await renderPage();
       uploadCsv('username,email,firstName,lastName\njdoe,jdoe@test.com,John,Doe\njane,jane@test.com,Jane,Smith');
       waitForStep2();
@@ -503,6 +669,22 @@ describe('ImportUsers page', () => {
         errors: [{ row: 2, identifier: 'jdoe', reason: 'Email already exists' }],
       });
       expect(screen.getByText('Email already exists')).toBeInTheDocument();
+    });
+
+    it('counts the rows left out because their email belongs to someone else', async () => {
+      mockApiRoutes({ users: [{ id: 'u9', username: 'other', email: 'jane@test.com', role_name: 'user' }] });
+      await goToResult({ imported: 1 });
+      expect(screen.getByText(/1 imported · .* · 1 row not sent/)).toBeInTheDocument();
+    });
+
+    it('says when students stay suspended in the subject', async () => {
+      await goToResult({ imported: 0, skipped: 2, suspended: 2 });
+      expect(screen.getByText(/2 students are suspended in this subject/)).toBeInTheDocument();
+    });
+
+    it('does not mention suspension when nobody is suspended', async () => {
+      await goToResult();
+      expect(screen.queryByText(/suspended in this subject/)).not.toBeInTheDocument();
     });
 
     it('"Import Another File" resets to step 1', async () => {

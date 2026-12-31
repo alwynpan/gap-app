@@ -6,7 +6,8 @@ import Header from '../components/Header.jsx';
 import IconBtn from '../components/IconBtn.jsx';
 import TypedDeleteConfirmModal from '../components/TypedDeleteConfirmModal.jsx';
 import SubjectMembersSection from '../components/SubjectMembersSection.jsx';
-import { Trash2 } from 'lucide-react';
+import AssignmentManagersModal from '../components/AssignmentManagersModal.jsx';
+import { Trash2, UserCog } from 'lucide-react';
 import { parseBody, createAssignmentSchema } from '../utils/schemas.js';
 import { API_BASE } from '../config.js';
 import Modal from '../components/Modal.jsx';
@@ -33,6 +34,9 @@ function SubjectDetailContent() {
   // Delete confirmation modal — holds the assignment to delete
   const [deleteModal, setDeleteModal] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Managers modal — holds the assignment being edited
+  const [managersModal, setManagersModal] = useState(null);
 
   const successTimeoutRef = useRef(null);
   const errorTimeoutRef = useRef(null);
@@ -247,6 +251,13 @@ function SubjectDetailContent() {
                         {isAdmin && (
                           <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                             <IconBtn
+                              label="Assignment Managers"
+                              onClick={() => setManagersModal(assignment)}
+                              className="text-gray-500 hover:text-gray-700 hover:bg-gray-100"
+                            >
+                              <UserCog className="h-4 w-4" />
+                            </IconBtn>
+                            <IconBtn
                               label="Delete Assignment"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -316,6 +327,18 @@ function SubjectDetailContent() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {/* Assignment Managers Modal */}
+      {managersModal && (
+        <AssignmentManagersModal
+          assignment={managersModal}
+          onClose={() => setManagersModal(null)}
+          onSaved={() => {
+            setManagersModal(null);
+            showSuccess('Assignment managers updated successfully');
+          }}
+        />
       )}
 
       {/* Delete Assignment Modal (two-step typed confirmation) */}

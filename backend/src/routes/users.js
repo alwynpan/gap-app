@@ -29,6 +29,9 @@ const UNIQUE_VIOLATION = '23505';
 // disabled, demoted, or deleted.
 const BUILTIN_ADMIN_USERNAME = 'admin';
 
+// Stored when an import has only a first or only a last name
+const MISSING_NAME = '-';
+
 /**
  * Map a Postgres unique-violation on the users table to a 409 message.
  * Returns null when the error is not a unique violation.
@@ -145,8 +148,8 @@ async function usersRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        // Self and admin always; an assignment manager only for users inside a
-        // subject they manage — the same scope as PUT /users/:id.
+        // Self and admin always; an assignment manager may only view users inside a
+        // subject they manage.
         const userId = request.params.id;
         // Validate before the scope query: a malformed id reaching the uuid
         // comparison surfaces as a 500 instead of a 400.
@@ -497,7 +500,8 @@ async function usersRoutes(fastify, _options) {
     }
   );
 
-  // Update user (admin can edit any user; assignment managers can edit non-admin users; regular users can edit their own profile only)
+  // Update user (admins can edit any user; everyone else only their own profile).
+  // One account serves all of a student's subjects, so the manager of one must not change it.
   fastify.put(
     '/users/:id',
     {
@@ -510,11 +514,9 @@ async function usersRoutes(fastify, _options) {
           return reply.code(400).send({ error: 'Invalid ID format' });
         }
         const isAdmin = request.user.role === 'admin';
-        const isAssignmentManager = request.user.role === 'assignment_manager';
         const isSelfEdit = request.user.id === userId;
 
-        // Regular users can only edit their own profile
-        if (!isAdmin && !isAssignmentManager && !isSelfEdit) {
+        if (!isAdmin && !isSelfEdit) {
           return reply.code(403).send({ error: 'Forbidden: You can only edit your own profile' });
         }
 
@@ -522,13 +524,6 @@ async function usersRoutes(fastify, _options) {
         const targetUser = await User.findById(userId);
         if (!targetUser) {
           return reply.code(404).send({ error: 'User not found' });
-        }
-
-        // Assignment managers may only edit regular users. Editing a peer
-        // manager would let them change that peer's email and capture the
-        // password reset, inheriting the peer's assignments.
-        if (isAssignmentManager && !isSelfEdit && targetUser.role_name !== 'user') {
-          return reply.code(403).send({ error: 'Forbidden: Assignment managers can only edit regular users' });
         }
 
         // Attach to request so the handler can reuse it without a second DB call
@@ -567,17 +562,6 @@ async function usersRoutes(fastify, _options) {
         }
 
         const isAdmin = request.user.role === 'admin';
-        const isAssignmentManager = request.user.role === 'assignment_manager';
-        const isSelfEdit = request.user.id === userId;
-
-        // Assignment managers may only edit users enrolled (any enabled state)
-        // in a subject containing an assignment they manage; self-edit stays allowed
-        if (isAssignmentManager && !isSelfEdit) {
-          const inScope = await Assignment.managesAnySubjectOfUser(request.user.id, userId);
-          if (!inScope) {
-            return reply.code(403).send({ error: 'Forbidden: user is not in a subject you manage' });
-          }
-        }
 
         // Only admins may enable or disable accounts — explicit reject for everyone else
         if (enabled !== undefined && !isAdmin) {
@@ -811,13 +795,26 @@ async function usersRoutes(fastify, _options) {
     },
     async (request, reply) => {
       try {
-        const { users: usersToImport, conflictAction = 'skip', sendSetupEmail = false, subjectId } = request.body || {};
+        const {
+          users: usersToImport,
+          conflictAction = 'skip',
+          replaceStudentIds = false,
+          clearMissingNames = false,
+          sendSetupEmail = false,
+          subjectId,
+        } = request.body || {};
 
         if (!subjectId || !validateUUID(subjectId)) {
           return reply.code(400).send({ error: 'Subject is required' });
         }
         if (conflictAction !== 'skip' && conflictAction !== 'overwrite') {
           return reply.code(400).send({ error: "Invalid 'conflictAction'. Allowed values are 'skip' or 'overwrite'." });
+        }
+        if (typeof replaceStudentIds !== 'boolean') {
+          return reply.code(400).send({ error: "'replaceStudentIds' must be a boolean." });
+        }
+        if (typeof clearMissingNames !== 'boolean') {
+          return reply.code(400).send({ error: "'clearMissingNames' must be a boolean." });
         }
         if (typeof sendSetupEmail !== 'boolean') {
           return reply.code(400).send({ error: "'sendSetupEmail' must be a boolean." });
@@ -845,17 +842,24 @@ async function usersRoutes(fastify, _options) {
           }
         }
 
+        // Same rule as PUT /users/:id: only admins may change someone else's account
+        if (conflictAction === 'overwrite' && request.user.role !== 'admin') {
+          return reply.code(403).send({ error: 'Forbidden: Only admins can overwrite existing accounts' });
+        }
+
         const roleRecord = await Role.findByName('user');
         if (!roleRecord) {
           return reply.code(500).send({ error: 'User role not found' });
         }
 
         let imported = 0;
-        let skipped = 0;
         const errors = [];
         // Accounts that were created but whose setup email was not delivered
         const emailErrors = [];
-        const enrolledUserIds = [];
+        // Created or overwritten accounts
+        const importedUserIds = [];
+        // Existing accounts kept as they are ('skip')
+        const keptUserIds = [];
 
         // First pass: parse all rows and collect unique keys for batch lookup
         const parsedRows = [];
@@ -891,19 +895,16 @@ async function usersRoutes(fastify, _options) {
         const emailMap = new Map(emailRows.map((u) => [u.email, u]));
         const studentIdMap = new Map(studentIdRows.map((u) => [u.student_id, u]));
 
-        // An assignment manager may only overwrite accounts that were already in
-        // their scope BEFORE this request. Enrolment happens after this loop, so
-        // without the pre-check the import's own enrolment would manufacture the
-        // authorization — letting an AM rewrite any user's email and capture
-        // their password reset link.
+        // An assignment manager may only enrol existing accounts that were already in
+        // their scope BEFORE this request. Enrolment lets them view the account, so
+        // the import must not be a way to reach any student.
         const isAssignmentManager = request.user.role === 'assignment_manager';
-        const overwritableIds =
-          isAssignmentManager && conflictAction === 'overwrite'
-            ? await Assignment.filterUsersInManagedSubjects(
-                request.user.id,
-                usernameRows.map((u) => u.id)
-              )
-            : new Set();
+        const inScopeIds = isAssignmentManager
+          ? await Assignment.filterUsersInManagedSubjects(
+              request.user.id,
+              usernameRows.map((u) => u.id)
+            )
+          : new Set();
 
         // Second pass: process rows using in-memory maps; update maps after each write
         // for within-batch duplicate detection
@@ -919,25 +920,24 @@ async function usersRoutes(fastify, _options) {
             const existing = usernameMap.get(username.toLowerCase());
 
             if (existing) {
-              if (conflictAction === 'skip') {
-                skipped++;
-                continue;
-              }
-              // overwrite — skip privileged accounts
               if (existing.role_name === 'admin' || existing.role_name === 'assignment_manager') {
                 errors.push({
                   row: rowNum,
                   identifier: rowLabel,
-                  reason: 'Cannot overwrite admin or assignment manager account',
+                  reason: 'Cannot import admin or assignment manager account',
                 });
                 continue;
               }
-              if (isAssignmentManager && !overwritableIds.has(existing.id)) {
+              if (isAssignmentManager && !inScopeIds.has(existing.id)) {
                 errors.push({
                   row: rowNum,
                   identifier: rowLabel,
-                  reason: 'Cannot overwrite a user outside the subjects you manage',
+                  reason: 'Existing user is outside the subjects you manage',
                 });
+                continue;
+              }
+              if (conflictAction === 'skip') {
+                keptUserIds.push(existing.id);
                 continue;
               }
               // Check if email would conflict with a different user
@@ -951,7 +951,7 @@ async function usersRoutes(fastify, _options) {
                 continue;
               }
               // Check if student ID would conflict with a different user
-              if (studentId) {
+              if (replaceStudentIds && studentId) {
                 const sidOwner = studentIdMap.get(studentId);
                 if (sidOwner && sidOwner.id !== existing.id) {
                   errors.push({
@@ -962,29 +962,36 @@ async function usersRoutes(fastify, _options) {
                   continue;
                 }
               }
-              await User.update(existing.id, { email, firstName, lastName, studentId: studentId || null });
+              // When confirmed, an ID missing from the file is removed: the system should not keep it
+              const newStudentId = replaceStudentIds ? studentId || null : existing.student_id;
+              // User.update leaves undefined fields alone, so the saved name stays
+              const missingName = clearMissingNames ? MISSING_NAME : undefined;
+              await User.update(existing.id, {
+                email,
+                firstName: firstName || missingName,
+                lastName: lastName || missingName,
+                ...(replaceStudentIds ? { studentId: newStudentId } : {}),
+              });
               // Keep maps in sync so subsequent rows in the same batch see current state
               const updatedEntry = {
                 ...existing,
                 email,
-                first_name: firstName,
-                last_name: lastName,
-                student_id: studentId || null,
+                student_id: newStudentId,
               };
               usernameMap.set(username.toLowerCase(), updatedEntry);
               if (existing.email !== email) {
                 emailMap.delete(existing.email);
                 emailMap.set(email, updatedEntry);
               }
-              if (existing.student_id !== (studentId || null)) {
+              if (existing.student_id !== newStudentId) {
                 if (existing.student_id) {
                   studentIdMap.delete(existing.student_id);
                 }
-                if (studentId) {
-                  studentIdMap.set(studentId, updatedEntry);
+                if (newStudentId) {
+                  studentIdMap.set(newStudentId, updatedEntry);
                 }
               }
-              enrolledUserIds.push(existing.id);
+              importedUserIds.push(existing.id);
               imported++;
               continue;
             }
@@ -1015,8 +1022,8 @@ async function usersRoutes(fastify, _options) {
               username,
               email,
               password: null,
-              firstName,
-              lastName,
+              firstName: firstName || MISSING_NAME,
+              lastName: lastName || MISSING_NAME,
               studentId: studentId || null,
               roleId: roleRecord.id,
             });
@@ -1028,7 +1035,7 @@ async function usersRoutes(fastify, _options) {
             if (studentId) {
               studentIdMap.set(studentId, newEntry);
             }
-            enrolledUserIds.push(newUser.id);
+            importedUserIds.push(newUser.id);
 
             if (sendSetupEmail) {
               let reason = 'Email not sent: SMTP is not configured';
@@ -1052,13 +1059,19 @@ async function usersRoutes(fastify, _options) {
           }
         }
 
-        // Enrol every created/overwritten user in the target subject in one call
-        if (enrolledUserIds.length > 0) {
-          await Subject.addUsers(subjectId, enrolledUserIds);
-        }
+        // Enrolled separately so the response can say how many existing students joined
+        const importedMembers = await Subject.addUsers(subjectId, importedUserIds);
+        const keptMembers = await Subject.addUsers(subjectId, keptUserIds);
 
         errors.sort((a, b) => a.row - b.row);
-        return reply.send({ imported, skipped, errors, emailErrors });
+        return reply.send({
+          imported,
+          enrolled: keptMembers.added,
+          skipped: keptMembers.alreadyEnrolled + keptMembers.suspended,
+          suspended: importedMembers.suspended + keptMembers.suspended,
+          errors,
+          emailErrors,
+        });
       } catch (error) {
         logger.error('Import error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Import failed' });

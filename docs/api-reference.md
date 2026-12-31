@@ -841,8 +841,8 @@ The `warning` field also tells you when the setup email was not sent. If both pr
 Update a user's profile, role, or enabled status. Group placement is **not** part of this endpoint — use
 `PUT /api/users/:id/group`.
 
-| Access | Admin can edit any user; AMs can edit users with the `user` role in subjects they manage; users can edit their own profile |
-| ------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Access | Admin can edit any user; everyone else, AMs included, can edit only their own profile |
+| ------ | ------------------------------------------------------------------------------------- |
 
 **Request body** (all fields optional)
 
@@ -860,11 +860,8 @@ Update a user's profile, role, or enabled status. Group placement is **not** par
 **Notes**
 
 - `username` cannot be changed
-- `role` can only be changed by Admin
+- `role` can only be changed by Admin — it is ignored for anyone else
 - `enabled` can only be changed by Admin — anyone else sending `enabled` receives `403`
-- AMs may only edit users enrolled (in any enabled state) in a subject containing an assignment they manage — `403`
-  otherwise; an AM editing their own profile is exempt from this check
-- AMs cannot edit admins or other assignment managers
 - The built-in `admin` account cannot be disabled or have its role changed
 - The last enabled admin cannot be disabled or have its role changed (`400`)
 - Changing the role to `admin` or `assignment_manager` removes the user from all groups. Changing it back does not
@@ -987,11 +984,13 @@ Up to 2000 IDs per request. Cannot include your own account.
 
 ### `POST /api/users/import`
 
-Bulk-import users from a parsed CSV payload into a target subject. Accounts are created in `pending` status; every
-created or overwritten user is enrolled in the target subject.
+Bulk-import users from a parsed CSV payload into a target subject. Accounts are created in `pending` status. Every
+created, overwritten or existing user in the payload is enrolled in the target subject. Existing users are matched by
+username. Rows for admin and assignment manager accounts are returned in `errors`. If the caller is an AM, rows for
+existing users outside the AM's managed subjects are also returned in `errors`.
 
-| Access | AM+ — AMs may only import into subjects containing an assignment they manage |
-| ------ | ---------------------------------------------------------------------------- |
+| Access | AM+ — AMs may only import into subjects containing an assignment they manage, and cannot use `overwrite` |
+| ------ | -------------------------------------------------------------------------------------------------------- |
 
 **Request body**
 
@@ -1008,33 +1007,44 @@ created or overwritten user is enrolled in the target subject.
     }
   ],
   "conflictAction": "skip",
+  "replaceStudentIds": false,
+  "clearMissingNames": false,
   "sendSetupEmail": false
 }
 ```
 
-| Field            | Type    | Required | Notes                                             |
-| ---------------- | ------- | :------: | ------------------------------------------------- |
-| `subjectId`      | UUID    |   Yes    | Subject the imported users are enrolled in        |
-| `users`          | array   |   Yes    | Max 2000 rows                                     |
-| `conflictAction` | string  |    No    | `skip` (default) or `overwrite` on username match |
-| `sendSetupEmail` | boolean |    No    | Default `false`                                   |
+| Field               | Type    | Required | Notes                                                                                                                  |
+| ------------------- | ------- | :------: | ---------------------------------------------------------------------------------------------------------------------- |
+| `subjectId`         | UUID    |   Yes    | Subject the users are enrolled in                                                                                      |
+| `users`             | array   |   Yes    | Max 2000 rows                                                                                                          |
+| `conflictAction`    | string  |    No    | `skip` (default) keeps an existing user's details; `overwrite` replaces the email and names                            |
+| `replaceStudentIds` | boolean |    No    | Default `false`. Only for `overwrite`: write the student ID from each row, and remove the saved ID if the row has none |
+| `clearMissingNames` | boolean |    No    | Default `false`. Only for `overwrite`: if a row has only a first or last name, replace the other saved name with `-`   |
+| `sendSetupEmail`    | boolean |    No    | Default `false`                                                                                                        |
 
 **Response `200`**
 
 ```json
-{ "imported": 5, "skipped": 1, "errors": [], "emailErrors": [] }
+{ "imported": 5, "enrolled": 2, "skipped": 1, "suspended": 0, "errors": [], "emailErrors": [] }
 ```
+
+| Field       | Meaning                                                                            |
+| ----------- | ---------------------------------------------------------------------------------- |
+| `imported`  | Accounts created or overwritten                                                    |
+| `enrolled`  | Existing accounts added to the subject without a change to their details           |
+| `skipped`   | Existing accounts, kept without a change, that were already in the subject         |
+| `suspended` | Accounts in the payload that are suspended in the subject. They are not re-enabled |
 
 `emailErrors` lists the users that were imported but whose setup email was not sent. Each entry has `row`, `identifier`
 and `reason`. The list is empty when `sendSetupEmail` is `false`.
 
 **Errors**
 
-| Code | Reason                                                       |
-| ---- | ------------------------------------------------------------ |
-| 400  | Missing/invalid `subjectId`, empty payload, or too many rows |
-| 403  | AM does not manage an assignment in the subject              |
-| 404  | Subject not found                                            |
+| Code | Reason                                                               |
+| ---- | -------------------------------------------------------------------- |
+| 400  | Missing/invalid `subjectId`, empty payload, or too many rows         |
+| 403  | AM does not manage an assignment in the subject, or sent `overwrite` |
+| 404  | Subject not found                                                    |
 
 ---
 

@@ -561,8 +561,8 @@ function Users() {
               </td>
               <td className="px-4 py-4">
                 <div className="flex items-center gap-1">
-                  {/* Edit User Profile button for admins, assignment managers (non-admins), and users editing their own profile */}
-                  {(isAdmin || (isAssignmentManager && u.role_name !== 'admin') || u.id === user?.id) && (
+                  {/* Edit User Profile button for admins, and for users editing their own profile */}
+                  {(isAdmin || u.id === user?.id) && (
                     <div className="relative group">
                       <button
                         onClick={() => openEditModal(u)}
