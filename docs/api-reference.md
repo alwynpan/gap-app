@@ -876,6 +876,7 @@ Update a user's profile, role, or enabled status. Group placement is **not** par
 **Notes**
 
 - `username` cannot be changed
+- `email` can only be changed by Admin — anyone else sending a different email receives `403`
 - `role` can only be changed by Admin — it is ignored for anyone else
 - `enabled` can only be changed by Admin — anyone else sending `enabled` receives `403`
 - The built-in `admin` account cannot be disabled or have its role changed

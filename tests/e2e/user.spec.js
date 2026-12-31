@@ -54,6 +54,21 @@ test.describe('Regular User', () => {
     await expect(page.getByText('JoinableGroup')).toBeVisible();
   });
 
+  test('can edit their name but not their username or email', async ({ page }) => {
+    await page.getByRole('button', { name: /normaluser/ }).click();
+    await page.getByRole('button', { name: 'Edit Profile' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Profile' });
+    await expect(dialog.getByLabel('Email')).toHaveValue('normal@test.com');
+    await expect(dialog.getByLabel('Email')).toBeDisabled();
+    await expect(dialog.getByLabel('Username')).toBeDisabled();
+
+    await dialog.getByPlaceholder('Enter first name').fill('Renamed');
+    await dialog.getByPlaceholder('Enter last name').fill('Student');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('Renamed Student').first()).toBeVisible();
+    await expect(page.getByText('normal@test.com')).toBeVisible();
+  });
+
   test('cannot access /users — redirected to dashboard', async ({ page }) => {
     await page.goto('/users');
     await expect(page).toHaveURL(/\/dashboard/);

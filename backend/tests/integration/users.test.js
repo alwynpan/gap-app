@@ -852,15 +852,15 @@ describe('PUT /api/users/:id', () => {
     expect(res.statusCode).toBe(403);
   });
 
-  it('user can edit their own non-role fields', async () => {
+  it('user can edit their own name, and may resend their unchanged email', async () => {
     const res = await app.inject({
       method: 'PUT',
       url: `/api/users/${user1.id}`,
       headers: { authorization: `Bearer ${userToken}` },
-      payload: { email: 'user1updated@test.com', firstName: 'Updated', lastName: 'Name' },
+      payload: { email: user1.email.toUpperCase(), firstName: 'Updated', lastName: 'Name' },
     });
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body).user.email).toBe('user1updated@test.com');
+    expect(JSON.parse(res.body).user).toMatchObject({ email: user1.email, first_name: 'Updated', last_name: 'Name' });
   });
 
   it('regular user editing another user returns 403', async () => {
@@ -913,15 +913,24 @@ describe('PUT /api/users/:id', () => {
     expect(await stored()).toEqual(before);
   });
 
-  it('AM can change their own email', async () => {
-    const res = await app.inject({
-      method: 'PUT',
-      url: `/api/users/${am1.id}`,
-      headers: { authorization: `Bearer ${amToken}` },
-      payload: { email: 'am1-new@test.com' },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body).user.email).toBe('am1-new@test.com');
+  it('students and AMs cannot change their own email, and nothing else in the request is saved', async () => {
+    for (const [user, token] of [
+      [user1, userToken],
+      [am1, amToken],
+    ]) {
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/users/${user.id}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { email: `new-${user.email}`, firstName: 'Changed' },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(JSON.parse(res.body).error).toBe('Only admins can change an email address');
+
+      const { rows } = await getPool().query('SELECT email, first_name FROM users WHERE id = $1', [user.id]);
+      expect(rows[0].email).toBe(user.email);
+      expect(rows[0].first_name).not.toBe('Changed');
+    }
   });
 
   it('AM cannot enable or disable accounts; admin can', async () => {
@@ -1507,6 +1516,18 @@ describe('POST /api/users/import', () => {
 
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body)).toMatchObject({ imported: 0, enrolled: 1, skipped: 0 });
+  });
+
+  it('skip ignores an existing student’s email, so a new student in the same file can use it', async () => {
+    await createUser({ username: 'keeper', email: 'keeper@test.com' });
+
+    const res = await importUsers(adminToken, [
+      { username: 'keeper', email: 'shared@test.com', firstName: 'K', lastName: 'P' },
+      { username: 'newcomer', email: 'shared@test.com', firstName: 'N', lastName: 'C' },
+    ]);
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({ imported: 1, enrolled: 1, errors: [] });
   });
 
   it('counts a new student once when the payload repeats them', async () => {

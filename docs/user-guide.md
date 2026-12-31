@@ -124,13 +124,13 @@ After logging in you land on the **Dashboard**. What you see depends on your rol
 
 ### Viewing your profile
 
-The Dashboard shows your current profile information. To update your name, email, or student ID:
+The Dashboard shows your current profile information. To update your name or student ID:
 
 1. Click your **username / avatar** in the top-right corner to open the user dropdown menu.
 2. Select **Edit Profile** (or equivalent menu item).
 3. Update the fields and click **Save**.
 
-You cannot change your username.
+You cannot change your username or email. If your email is wrong, ask an Admin to correct it.
 
 ### Changing your password
 
@@ -345,14 +345,15 @@ again later.
 
 | Field             | Who can change it          |
 | ----------------- | -------------------------- |
-| Email             | Admin, the user themselves |
+| Email             | Admin only                 |
 | First / last name | Admin, the user themselves |
 | Student ID        | Admin, the user themselves |
 | Role              | Admin only                 |
 | Enabled           | Admin only                 |
 
 > AMs can edit only their own profile. A student has one account for all their subjects, so a change to the account
-> shows in each subject. If a student's details are wrong, ask the student or an Admin to correct them.
+> shows in each subject. If a student's details are wrong, ask the student or an Admin to correct them. Only an Admin
+> can correct an email.
 
 Subject enrolment and group placement are managed separately — see **Manage Subjects** and **Assign Group** below.
 

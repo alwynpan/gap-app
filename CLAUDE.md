@@ -116,16 +116,16 @@ pnpm --filter gap-frontend lint:fix     # Auto-fix frontend lint issues
 
 Only admins may change someone else's account. One account serves all of a student's subjects, and whoever owns its
 email can reset its password, so `PUT /users/:id` and an overwrite import (`conflictAction: 'overwrite'`) return 403 to
-assignment managers; everyone can still edit their own profile. An overwrite import changes student IDs only with
-`replaceStudentIds: true`, which also removes an ID missing from the file (kept so admins can purge that personal data);
-a missing first or last name becomes `-` only with `clearMissingNames: true`. `GET /users/:id` lets an assignment
-manager view users in their managed subjects. Bulk import enrols existing users with both `conflictAction` values, but
-when an assignment manager imports a student from outside their managed subjects, the row's email must match the
-account. `POST /subjects/:id/users` takes `userIds` (admin only) or one exact `email` (also for that subject's
-assignment managers); it gives the same 404 for an unknown email and a staff account. `POST /users` returns 409 with
-`existingStudent` when the email belongs to a student, only after the subject scope check, so the subject page can offer
-to add them. Immediate group placement on `POST /users` requires managing that exact assignment, not merely one in the
-same subject.
+assignment managers; everyone can still edit their own profile, except that only admins can change an email, even their
+own. An overwrite import changes student IDs only with `replaceStudentIds: true`, which also removes an ID missing from
+the file (kept so admins can purge that personal data); a missing first or last name becomes `-` only with
+`clearMissingNames: true`. `GET /users/:id` lets an assignment manager view users in their managed subjects. Bulk import
+enrols existing users with both `conflictAction` values, but when an assignment manager imports a student from outside
+their managed subjects, the row's email must match the account. `POST /subjects/:id/users` takes `userIds` (admin only)
+or one exact `email` (also for that subject's assignment managers); it gives the same 404 for an unknown email and a
+staff account. `POST /users` returns 409 with `existingStudent` when the email belongs to a student, only after the
+subject scope check, so the subject page can offer to add them. Immediate group placement on `POST /users` requires
+managing that exact assignment, not merely one in the same subject.
 
 Only users with the `user` role can be group members. `UserGroup.assignUserToGroup` enforces this for every caller, and
 `User.update` deletes a user's group memberships when their role changes to a staff role. Staff already in a group can

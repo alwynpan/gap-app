@@ -415,19 +415,14 @@ export default function ImportUsers() {
       setExistingByEmail(byMail);
       setExistingByStudentId(bySid);
 
-      // Track seen values to detect intra-CSV duplicates (student IDs: see rowStatuses)
+      // Track seen usernames to detect intra-CSV duplicates (emails and student IDs: see rowStatuses)
       const seenUsernames = new Set();
-      const seenEmails = new Set();
       const rows = csvRows.map((rawRow, idx) => {
         const user = applyMapping(rawRow, mapping, csvHeaders.length);
         const uname = user.username?.toLowerCase();
-        const mail = user.email?.toLowerCase();
-        const duplicate = (uname && seenUsernames.has(uname)) || (mail && seenEmails.has(mail));
+        const duplicate = Boolean(uname) && seenUsernames.has(uname);
         if (uname) {
           seenUsernames.add(uname);
-        }
-        if (mail) {
-          seenEmails.add(mail);
         }
         return { ...user, _rowIndex: idx + 1, _missing: getMissingFields(user), _duplicate: duplicate };
       });
@@ -475,20 +470,25 @@ export default function ImportUsers() {
     return 'new';
   };
 
-  // A student ID repeated in the file is a problem only for rows that will save it
+  // An email or student ID repeated in the file is a problem only for rows that will save it
+  const claimedEmails = new Set();
   const claimedStudentIds = new Set();
   const rowStatuses = new Map(
     previewRows.map((row) => {
       const status = row._missing.length > 0 ? 'invalid' : getConflictStatus(row);
-      const savesId = status === 'new' || (status === 'overwrite' && replaceStudentIds);
-      const id = savesId && row.studentId?.toLowerCase();
-      if (!id) {
+      if (status !== 'new' && status !== 'overwrite') {
         return [row, status];
       }
-      if (claimedStudentIds.has(id)) {
+      const email = row.email.toLowerCase();
+      const savesId = status === 'new' || replaceStudentIds;
+      const id = savesId && row.studentId?.toLowerCase();
+      if (claimedEmails.has(email) || (id && claimedStudentIds.has(id))) {
         return [row, 'duplicate'];
       }
-      claimedStudentIds.add(id);
+      claimedEmails.add(email);
+      if (id) {
+        claimedStudentIds.add(id);
+      }
       return [row, status];
     })
   );

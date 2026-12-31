@@ -239,15 +239,16 @@ Tests what an Assignment Manager can and cannot do.
 
 Tests what a regular user can do on their dashboard.
 
-| Test                                            | What it verifies                                                                          |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| sees dashboard with profile information         | Dashboard shows the user's username and role                                              |
-| sees "My Group" section when not in a group     | When no groups exist, the "No available groups to join" message is shown                  |
-| can join a group from the dashboard             | User can click Join for an available group and their profile reflects the assignment      |
-| cannot access /users — redirected to dashboard  | Route guard blocks the users page                                                         |
-| cannot access /groups — redirected to dashboard | Route guard blocks the groups page                                                        |
-| can leave a group after joining                 | Leave Group button is visible once in a group; clicking it clears the assignment          |
-| can show and hide the members of their group    | Show Members lists only the members of the user's own group; Hide Members closes the list |
+| Test                                                | What it verifies                                                                          |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| sees dashboard with profile information             | Dashboard shows the user's username and role                                              |
+| sees "My Group" section when not in a group         | When no groups exist, the "No available groups to join" message is shown                  |
+| can join a group from the dashboard                 | User can click Join for an available group and their profile reflects the assignment      |
+| can edit their name but not their username or email | Edit Profile saves a new name; the username and email fields are disabled                 |
+| cannot access /users — redirected to dashboard      | Route guard blocks the users page                                                         |
+| cannot access /groups — redirected to dashboard     | Route guard blocks the groups page                                                        |
+| can leave a group after joining                     | Leave Group button is visible once in a group; clicking it clears the assignment          |
+| can show and hide the members of their group        | Show Members lists only the members of the user's own group; Hide Members closes the list |
 
 ---
 
@@ -446,7 +447,7 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `forgot-password.spec.js`    |      13 |
 | `change-password.spec.js`    |       3 |
 | `admin.spec.js`              |      11 |
-| `user.spec.js`               |       8 |
+| `user.spec.js`               |       9 |
 | `assignment-manager.spec.js` |       8 |
 | `am-scoping.spec.js`         |       7 |
 | `subjects.spec.js`           |       9 |
@@ -462,7 +463,7 @@ Tests the client-side filtering and UI states related to group capacity and memb
 | `typed-deletion.spec.js`     |       6 |
 | `bulk-operations.spec.js`    |       4 |
 | `import-users.spec.js`       |       7 |
-| **Total**                    | **163** |
+| **Total**                    | **164** |
 
 ---
 

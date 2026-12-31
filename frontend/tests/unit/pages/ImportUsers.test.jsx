@@ -448,6 +448,26 @@ describe('ImportUsers page', () => {
       });
     });
 
+    it('drops a repeated email only when an earlier row will save it', async () => {
+      await goToPreview({
+        existingUsers: [
+          { id: 'u1', username: 'alice', email: 'alice@test.com', role_name: 'user' },
+          { id: 'u2', username: 'carol', email: 'carol@test.com', role_name: 'user' },
+        ],
+        csv: 'username,email,firstName,lastName\nalice,same@test.com,A,A\ncarol,same@test.com,C,C\nnewbie,Same@test.com,N,N',
+      });
+      expect(screen.queryByText('Duplicate in file')).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('radio', { name: /overwrite/i }));
+      expect(screen.getAllByText('Duplicate in file')).toHaveLength(2);
+      await userEvent.click(screen.getByRole('radio', { name: /keep their details/i }));
+
+      api.post.mockResolvedValue({ data: { imported: 1, enrolled: 2, skipped: 0, suspended: 0, errors: [] } });
+      await chooseSubject();
+      await userEvent.click(screen.getByRole('button', { name: 'Import' }));
+      await screen.findByText('Import Complete');
+      expect(api.post.mock.calls[0][1].users.map((u) => u.username)).toEqual(['alice', 'carol', 'newbie']);
+    });
+
     it('describes the import that was sent, even if the option changes before it finishes', async () => {
       let finishImport;
       api.post.mockReturnValue(new Promise((resolve) => (finishImport = resolve)));

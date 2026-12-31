@@ -50,7 +50,7 @@ backend/
 
 | Suite                 | Tests | Focus                                                                 |
 | --------------------- | ----: | --------------------------------------------------------------------- |
-| `users.test.js`       |   105 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
+| `users.test.js`       |   106 | User CRUD, AM subject scoping, bulk import/delete, setup emails       |
 | `groups.test.js`      |    56 | Group CRUD, capacity, join/leave, per-assignment placement            |
 | `assignments.test.js` |    58 | Assignment CRUD, manager assignment, join lock, mapping import/export |
 | `subjects.test.js`    |    60 | Subject CRUD, enrolment, per-subject suspension, cascade deletion     |
@@ -58,7 +58,7 @@ backend/
 | `migrations.test.js`  |     8 | Legacy pre-UUID database upgrade and convergence with a fresh install |
 | `concurrency.test.js` |    16 | Overlapping placements, admin and manager changes, password links     |
 | `server.test.js`      |     1 | Health check used by the production Docker image                      |
-| **Total**             |   338 |                                                                       |
+| **Total**             |   339 |                                                                       |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
@@ -92,7 +92,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 
 ---
 
-### `users.test.js` — 105 tests
+### `users.test.js` — 106 tests
 
 | Endpoint                      | Scenario                                                                     |
 | ----------------------------- | ---------------------------------------------------------------------------- |
@@ -128,6 +128,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ Cannot disable built-in admin → 400                                       |
 |                               | ✅ Assignment manager cannot edit admins or students they manage → 403       |
 |                               | ✅ Username change prevented → 400                                           |
+|                               | ✅ Student or AM changing their own email → 403, nothing saved               |
 | `PUT /api/users/:id/group`    | ✅ Admin assigns user to group                                               |
 |                               | ✅ Admin removes user from group (null)                                      |
 |                               | ✅ Removal that names an earlier group → 409, new placement kept             |
@@ -150,6 +151,7 @@ Sections below detail selected suites; `subjects.test.js` and `assignments.test.
 |                               | ✅ Setup emails not sent → users imported, listed in `emailErrors`           |
 |                               | ✅ conflictAction=skip enrols existing students, details unchanged           |
 |                               | ✅ Suspended students are reported and stay suspended                        |
+|                               | ✅ An email ignored by conflictAction=skip can be used by a new student      |
 |                               | ✅ A new or existing student repeated in the payload is counted once         |
 |                               | ✅ conflictAction=skip does not enrol staff accounts → error entry           |
 |                               | ✅ AM can enrol any existing student, details unchanged                      |

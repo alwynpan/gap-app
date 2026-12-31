@@ -1855,15 +1855,38 @@ describe('Users Routes', () => {
             role_name: 'assignment_manager',
             status: 'active',
           },
-          body: { email: 'me@test.com' },
+          body: { firstName: 'Mina' },
         },
         mockReply
       );
 
       expect(User.update).toHaveBeenCalledWith(
         '00000000-0000-4000-8000-000000000001',
-        expect.objectContaining({ email: 'me@test.com' })
+        expect.objectContaining({ firstName: 'Mina' })
       );
+    });
+
+    it.each(['user', 'assignment_manager'])('%s cannot change their own email', async (role) => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+
+      const id = '00000000-0000-4000-8000-000000000001';
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      await handlers['/users/:id_put'](
+        {
+          user: { id, role },
+          params: { id },
+          targetUser: { id, username: 'me', email: 'me@test.com', role_name: role, status: 'active' },
+          body: { email: 'other@test.com' },
+        },
+        mockReply
+      );
+
+      expect(mockReply.code).toHaveBeenCalledWith(403);
+      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Only admins can change an email address' });
+      expect(User.update).not.toHaveBeenCalled();
     });
 
     it('assignment_manager cannot set enabled on their own account — explicit 403 (admins only)', async () => {
@@ -1915,6 +1938,7 @@ describe('Users Routes', () => {
           targetUser: {
             id: '00000000-0000-4000-8000-000000000001',
             username: 'testuser',
+            email: 'test@test.com',
             role_name: 'user',
             status: 'active',
           },
@@ -1953,6 +1977,7 @@ describe('Users Routes', () => {
           targetUser: {
             id: '00000000-0000-4000-8000-000000000001',
             username: 'testuser',
+            email: 'test@test.com',
             role_name: 'user',
             status: 'active',
           },

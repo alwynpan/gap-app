@@ -571,7 +571,13 @@ async function usersRoutes(fastify, _options) {
           return reply.code(403).send({ error: 'Only admins can enable or disable accounts' });
         }
 
-        const updates = { email, firstName, lastName };
+        // Password resets and group imports rely on the email, so only admins may change it.
+        // Resending the current one is fine: older pages still include it.
+        if (!isAdmin && email !== undefined && email !== user.email?.toLowerCase()) {
+          return reply.code(403).send({ error: 'Only admins can change an email address' });
+        }
+
+        const updates = { firstName, lastName, ...(isAdmin ? { email } : {}) };
 
         // Only include studentId for regular users
         if (user.role_name === 'user' && studentId !== undefined) {
