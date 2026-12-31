@@ -147,8 +147,15 @@ describe('SubjectDetail page', () => {
       expect(mockNavigate).not.toHaveBeenCalled();
     });
 
-    it('hides create and delete controls for non-admin subject managers', async () => {
+    it('shows create and delete controls for a manager of this subject', async () => {
       useAuth.mockReturnValue(asManager(SUBJECT_ID));
+      await setupPage();
+      expect(screen.getByRole('button', { name: /\+ create assignment/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete Assignment' })).toBeInTheDocument();
+    });
+
+    it('hides create and delete controls from a manager of another subject', async () => {
+      useAuth.mockReturnValue(asManager('99999999-9999-4999-8999-999999999999'));
       await setupPage();
       expect(screen.getByText('Assignment 1')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /\+ create assignment/i })).not.toBeInTheDocument();

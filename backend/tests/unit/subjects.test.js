@@ -34,7 +34,6 @@ describe('Subjects Routes', () => {
     post: jest.fn(),
     put: jest.fn(),
     delete: jest.fn(),
-    checkRole: jest.fn().mockResolvedValue(options.checkRoleResult ?? true),
     requireAdmin: jest.fn().mockResolvedValue(options.requireAdminResult ?? true),
     requireSubjectManager: jest.fn().mockResolvedValue(options.requireSubjectManagerResult ?? true),
     assertManagesSubject: jest.fn().mockResolvedValue(options.assertManagesResult ?? true),
@@ -305,11 +304,11 @@ describe('Subjects Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('returns reply when requireAdmin fails in preHandler', async () => {
-      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
+    it('returns reply when requireSubjectManager fails in preHandler', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ requireSubjectManagerResult: false });
       const request = { user: { id: USER_ID, role: 'user' } };
       const result = await handlers['/subjects/:id_put_pre'](request, mockReply);
-      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
     });
 
@@ -820,11 +819,11 @@ describe('Subjects Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('returns reply when requireAdmin fails in preHandler', async () => {
-      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
+    it('returns reply when requireSubjectManager fails in preHandler', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ requireSubjectManagerResult: false });
       const request = { user: { id: USER_ID, role: 'subject_manager' } };
       const result = await handlers['/subjects/:id/users/:userId_delete_pre'](request, mockReply);
-      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
     });
 
@@ -845,7 +844,10 @@ describe('Subjects Routes', () => {
     it('returns 404 when subject not found', async () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue(null);
-      await handlers['/subjects/:id/users/:userId_delete']({ params: { id: SUBJECT_ID, userId: USER_ID } }, mockReply);
+      await handlers['/subjects/:id/users/:userId_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID, userId: USER_ID } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(404);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Subject not found' });
     });
@@ -854,7 +856,10 @@ describe('Subjects Routes', () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
       Subject.removeUser.mockResolvedValue(false);
-      await handlers['/subjects/:id/users/:userId_delete']({ params: { id: SUBJECT_ID, userId: USER_ID } }, mockReply);
+      await handlers['/subjects/:id/users/:userId_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID, userId: USER_ID } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(404);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'User is not a member of this subject' });
     });
@@ -863,8 +868,11 @@ describe('Subjects Routes', () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
       Subject.removeUser.mockResolvedValue(true);
-      await handlers['/subjects/:id/users/:userId_delete']({ params: { id: SUBJECT_ID, userId: USER_ID } }, mockReply);
-      expect(Subject.removeUser).toHaveBeenCalledWith(SUBJECT_ID, USER_ID);
+      await handlers['/subjects/:id/users/:userId_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID, userId: USER_ID } },
+        mockReply
+      );
+      expect(Subject.removeUser).toHaveBeenCalledWith(SUBJECT_ID, USER_ID, { regularUsersOnly: false });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'User removed from subject' });
     });
 
@@ -873,7 +881,10 @@ describe('Subjects Routes', () => {
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
       Subject.removeUser.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
-      await handlers['/subjects/:id/users/:userId_delete']({ params: { id: SUBJECT_ID, userId: USER_ID } }, mockReply);
+      await handlers['/subjects/:id/users/:userId_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID, userId: USER_ID } },
+        mockReply
+      );
       expect(mockLogger.error).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(500);
     });

@@ -61,6 +61,80 @@ describe('SubjectMembersSection', () => {
     jest.clearAllMocks();
   });
 
+  // ── Remove from subject ─────────────────────────────────────────────────
+  describe('remove flow', () => {
+    const openDialog = async (user) => {
+      await user.click(screen.getByRole('button', { name: 'Remove from Subject' }));
+      return within(screen.getByRole('dialog'));
+    };
+
+    it('names the student and the effect, removes them only after confirmation, then refetches', async () => {
+      const user = userEvent.setup();
+      api.delete.mockResolvedValue({ data: { message: 'ok' } });
+      const member = makeMember();
+      await renderSection({ members: [member], isAdmin: false });
+
+      const dialog = await openDialog(user);
+      expect(dialog.getByText(/first last/i)).toBeInTheDocument();
+      expect(dialog.getByText(/account is not deleted/i)).toBeInTheDocument();
+      expect(api.delete).not.toHaveBeenCalled();
+
+      mockApiGet({ members: [] });
+      await user.click(dialog.getByRole('button', { name: 'Remove' }));
+
+      expect(await screen.findByText('Member removed from subject')).toBeInTheDocument();
+      expect(api.delete).toHaveBeenCalledTimes(1);
+      expect(api.delete).toHaveBeenCalledWith(expect.stringContaining(`/subjects/${SUBJECT.id}/users/${member.id}`));
+      expect(await screen.findByText('No members yet')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('keeps the student when cancelled', async () => {
+      const user = userEvent.setup();
+      await renderSection();
+
+      const dialog = await openDialog(user);
+      await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(api.delete).not.toHaveBeenCalled();
+      expect(screen.getByText('u1')).toBeInTheDocument();
+    });
+
+    it('shows the reason when removal is refused, and keeps the row', async () => {
+      const user = userEvent.setup();
+      api.delete.mockRejectedValue({ response: { data: { error: 'Only admins can remove staff members' } } });
+      await renderSection();
+
+      const dialog = await openDialog(user);
+      await user.click(dialog.getByRole('button', { name: 'Remove' }));
+
+      expect(await screen.findByText('Only admins can remove staff members')).toBeInTheDocument();
+      expect(screen.getByText('u1')).toBeInTheDocument();
+    });
+
+    it('cannot be closed while the student is being removed', async () => {
+      const user = userEvent.setup();
+      let finish;
+      api.delete.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+      await renderSection();
+
+      const dialog = await openDialog(user);
+      await user.click(dialog.getByRole('button', { name: 'Remove' }));
+      await user.keyboard('{Escape}');
+
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      finish({ data: {} });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('is also offered for a suspended student', async () => {
+      await renderSection({ members: [makeMember({ membership_enabled: false })] });
+
+      expect(screen.getByRole('button', { name: 'Remove from Subject' })).toBeInTheDocument();
+    });
+  });
+
   // ── Fetch / loading / error / empty ─────────────────────────────────────
   describe('fetching members', () => {
     it('shows a loading spinner before data resolves', () => {
@@ -342,6 +416,7 @@ describe('SubjectMembersSection', () => {
 
       expect(screen.getByText('u1')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Suspend Member' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Remove from Subject' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Enable Member' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Assign Group' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Send Setup Email' })).not.toBeInTheDocument();
@@ -355,6 +430,7 @@ describe('SubjectMembersSection', () => {
       });
 
       expect(screen.queryByRole('button', { name: 'Suspend Member' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Remove from Subject' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Assign Group' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Send Setup Email' })).not.toBeInTheDocument();
     });

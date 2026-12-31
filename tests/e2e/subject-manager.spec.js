@@ -1,13 +1,14 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { loginAs } = require('../helpers/auth');
+const { loginAs, logout } = require('../helpers/auth');
 const {
   cleanDatabase,
   createUser,
   createGroup,
   createHierarchy,
   addUserToSubject,
+  assignUserToGroup,
   assignManager,
 } = require('../helpers/db');
 
@@ -78,6 +79,27 @@ test.describe('Subject Manager', () => {
     await row.locator('button[aria-label="Enable Member"]').click();
     await expect(page.getByText('Member enabled')).toBeVisible({ timeout: 5000 });
     await expect(row.getByText('Suspended', { exact: true })).not.toBeVisible();
+  });
+
+  test('can remove a student from the subject, which does not delete the account', async ({ page }) => {
+    const target = await createUser({ username: 'removable', email: 'removable@test.com' });
+    const group = await createGroup({ assignmentId: assignment.id, name: 'Removal Group' });
+    await assignUserToGroup(target.username, group.id);
+
+    await page.goto(`/subjects/${subject.id}`);
+    const row = page.locator('table tbody tr').filter({ hasText: 'removable' });
+    await row.getByRole('button', { name: 'Remove from Subject' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove removable?' });
+    await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+
+    await expect(page.getByText('Member removed from subject')).toBeVisible({ timeout: 5000 });
+    await expect(row).toHaveCount(0);
+
+    // The student can still log in, but has no subject
+    await logout(page);
+    await loginAs(page, 'removable');
+    await expect(page.getByText('SM Subject')).toHaveCount(0);
+    await expect(page.getByText('Removal Group')).toHaveCount(0);
   });
 
   test('can create a user in the managed subject via the Members section', async ({ page }) => {

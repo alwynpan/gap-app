@@ -95,7 +95,7 @@ async function assignmentsRoutes(fastify, _options) {
     }
   );
 
-  // Create assignment (admin only)
+  // Create assignment (admin, or a manager of the subject)
   fastify.post(
     '/assignments',
     {
@@ -103,7 +103,7 @@ async function assignmentsRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.requireAdmin(request, reply);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -114,6 +114,11 @@ async function assignmentsRoutes(fastify, _options) {
         const { data: body, error: validationError } = parseBody(createAssignmentSchema, request.body);
         if (validationError) {
           return reply.code(400).send({ error: validationError });
+        }
+
+        const allowed = await fastify.assertManagesSubject(request, reply, body.subjectId);
+        if (!allowed) {
+          return reply;
         }
 
         const subject = await Subject.findById(body.subjectId);
@@ -140,7 +145,7 @@ async function assignmentsRoutes(fastify, _options) {
     }
   );
 
-  // Update assignment (admin only)
+  // Update assignment (admin, or a manager of the subject)
   fastify.put(
     '/assignments/:id',
     {
@@ -148,7 +153,7 @@ async function assignmentsRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.requireAdmin(request, reply);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -169,6 +174,11 @@ async function assignmentsRoutes(fastify, _options) {
         const assignment = await Assignment.findById(assignmentId);
         if (!assignment) {
           return reply.code(404).send({ error: 'Assignment not found' });
+        }
+
+        const allowed = await fastify.assertManagesSubject(request, reply, assignment.subject_id);
+        if (!allowed) {
+          return reply;
         }
 
         if (body.name !== assignment.name) {
@@ -192,7 +202,7 @@ async function assignmentsRoutes(fastify, _options) {
     }
   );
 
-  // Delete assignment (admin only)
+  // Delete assignment (admin, or a manager of the subject)
   fastify.delete(
     '/assignments/:id',
     {
@@ -200,7 +210,7 @@ async function assignmentsRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.requireAdmin(request, reply);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -216,6 +226,11 @@ async function assignmentsRoutes(fastify, _options) {
         const assignment = await Assignment.findById(assignmentId);
         if (!assignment) {
           return reply.code(404).send({ error: 'Assignment not found' });
+        }
+
+        const allowed = await fastify.assertManagesSubject(request, reply, assignment.subject_id);
+        if (!allowed) {
+          return reply;
         }
 
         await Assignment.delete(assignmentId);
