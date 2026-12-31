@@ -35,8 +35,8 @@ backend/
 
 - **One container per Jest run** — started in `globalSetup`, shared across the API test files, stopped in
   `globalTeardown`. Faster than per-file containers.
-- **Test isolation** — each `beforeEach` calls `cleanDatabase()` which truncates `users` (except admin), `groups`,
-  `config`, and `password_reset_tokens`. Roles and the admin user are preserved.
+- **Test isolation** — each `beforeEach` calls `cleanDatabase()` which empties every data table, including `audit_log`,
+  but keeps the admin user. Roles are preserved.
 - **No `.env` changes needed** — `setupEnv.js` sets `DB_*` env vars from the container's connection info before any
   modules load.
 - **`NODE_ENV=development`** — required so the server's `isDev=true` branch applies, giving relaxed rate limits (5 000
@@ -48,17 +48,18 @@ backend/
 
 ## Test Coverage
 
-| Suite                 | Tests | Focus                                                                       |
-| --------------------- | ----: | --------------------------------------------------------------------------- |
-| `users.test.js`       |   109 | User CRUD, SM subject scoping, bulk import/delete, setup emails             |
-| `groups.test.js`      |    57 | Group CRUD, capacity, join/leave, per-assignment placement                  |
-| `assignments.test.js` |    55 | Assignment CRUD, join lock, mapping import/export                           |
-| `subjects.test.js`    |    68 | Subject CRUD, managers, enrolment, per-subject suspension, cascade deletion |
-| `auth.test.js`        |    34 | Login, registration, password reset, principal revocation                   |
-| `migrations.test.js`  |    12 | Legacy pre-UUID database upgrade and convergence with a fresh install       |
-| `concurrency.test.js` |    24 | Overlapping placements, admin and manager changes, password links           |
-| `server.test.js`      |     1 | Health check used by the production Docker image                            |
-| **Total**             |   360 |                                                                             |
+| Suite                 | Tests | Focus                                                                        |
+| --------------------- | ----: | ---------------------------------------------------------------------------- |
+| `users.test.js`       |   109 | User CRUD, SM subject scoping, bulk import/delete, setup emails              |
+| `groups.test.js`      |    57 | Group CRUD, capacity, join/leave, per-assignment placement                   |
+| `assignments.test.js` |    55 | Assignment CRUD, join lock, mapping import/export                            |
+| `subjects.test.js`    |    68 | Subject CRUD, managers, enrolment, per-subject suspension, cascade deletion  |
+| `auth.test.js`        |    34 | Login, registration, password reset, principal revocation                    |
+| `migrations.test.js`  |    12 | Legacy pre-UUID database upgrade and convergence with a fresh install        |
+| `concurrency.test.js` |    32 | Overlapping placements, deletions, admin and manager changes, password links |
+| `audit.test.js`       |    99 | History of changes: one case per route that changes data, and clean-up       |
+| `server.test.js`      |     1 | Health check used by the production Docker image                             |
+| **Total**             |   467 |                                                                              |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
@@ -231,7 +232,7 @@ upgrade outages shipped (a UUID foreign key to a still-INTEGER `users.id`, and a
 
 | Scenario                         | Coverage                                                        |
 | -------------------------------- | --------------------------------------------------------------- |
-| Pre-UUID legacy upgrade          | ✅ Applies `createSQL` + 001–019 without failing                |
+| Pre-UUID legacy upgrade          | ✅ Applies `createSQL` + 001–020 without failing                |
 | Id conversion                    | ✅ `users.id` becomes UUID and every account survives           |
 | Role rename                      | ✅ `team_manager` → `subject_manager`, no duplicate role        |
 | Hierarchy creation               | ✅ All five hierarchy tables exist; `users.group_id` is gone    |
@@ -240,6 +241,26 @@ upgrade outages shipped (a UUID foreign key to a still-INTEGER `users.id`, and a
 | Link expiry conversion           | ✅ Migration 018 reads zoneless expiry values as UTC            |
 | Managers move to subjects        | ✅ Migration 019 gives each manager the subjects they worked in |
 | Idempotency                      | ✅ Re-applying `createSQL` changes nothing                      |
+
+---
+
+### `audit.test.js` — 99 tests
+
+`CASES` holds at least one request for each route that changes data. When you add such a route, add a case for it. If
+you do not, the first test fails.
+
+| Scenario                  | Coverage                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------- |
+| Every changing route      | ✅ Has a case, unless it is in the `NOT_RECORDED` list                        |
+| Each case                 | ✅ Writes exactly the expected rows: who, what, about whom, names and details |
+|                           | ✅ Saves nothing when no history row can be written                           |
+| Routes with several steps | ✅ When one step fails, the history matches the steps that were saved         |
+| Request with no effect    | ✅ Writes no row                                                              |
+| Not recorded              | ✅ Logins and forgot-password requests                                        |
+| Personal data             | ✅ No name, email, student ID or password in a row                            |
+| Deleted data              | ✅ Rows stay after the account or subject is deleted                          |
+| Missing actor             | ✅ The change is refused                                                      |
+| Clean-up                  | ✅ Deletes only rows older than two years                                     |
 
 ---
 

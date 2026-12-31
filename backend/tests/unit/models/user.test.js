@@ -18,10 +18,13 @@ const pool = require('../../../src/db/pool');
 const SUBJECT_ID = 's0000000-0000-4000-8000-000000000001';
 const ASSIGNMENT_ID = 'a0000000-0000-4000-8000-000000000001';
 const GROUP_ID = 'g0000000-0000-4000-8000-000000000001';
+const AUDIT = { actorId: 'c0000000-0000-4000-8000-000000000001' };
 
 describe('User Model', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // Writes run in a transaction; send their queries to the same mock
+    pool.connect.mockResolvedValue({ query: pool.query, release: jest.fn() });
   });
 
   describe('findAll', () => {
@@ -510,7 +513,7 @@ describe('User Model', () => {
       bcrypt.hash.mockResolvedValue('hashedPassword123');
       pool.query.mockResolvedValue({ rows: [mockCreatedUser] });
 
-      const result = await User.create(userData);
+      const result = await User.create(userData, AUDIT);
 
       expect(bcrypt.hash).toHaveBeenCalledWith('password123', expect.any(Number));
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO users'), [
@@ -530,14 +533,17 @@ describe('User Model', () => {
       bcrypt.hash.mockResolvedValue('hashedPassword123');
       pool.query.mockResolvedValue({ rows: [{}] });
 
-      await User.create({
-        username: 'newuser',
-        email: 'new@test.com',
-        password: 'password123',
-        roleId: 'r0000000-0000-0000-0000-000000000003',
-      });
+      await User.create(
+        {
+          username: 'newuser',
+          email: 'new@test.com',
+          password: 'password123',
+          roleId: 'r0000000-0000-0000-0000-000000000003',
+        },
+        AUDIT
+      );
 
-      const [sql] = pool.query.mock.calls[0];
+      const [sql] = pool.query.mock.calls.find(([text]) => text.includes('INSERT INTO users'));
       expect(sql).not.toContain('group_id');
     });
 
@@ -560,7 +566,7 @@ describe('User Model', () => {
 
       pool.query.mockResolvedValue({ rows: [mockCreatedUser] });
 
-      const result = await User.create(userData);
+      const result = await User.create(userData, AUDIT);
 
       expect(bcrypt.hash).not.toHaveBeenCalled();
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO users'), [
@@ -596,7 +602,7 @@ describe('User Model', () => {
       bcrypt.hash.mockResolvedValue('hashedPassword123');
       pool.query.mockResolvedValue({ rows: [mockCreatedUser] });
 
-      const result = await User.create(userData);
+      const result = await User.create(userData, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO users'), [
         'newuser',
@@ -611,7 +617,7 @@ describe('User Model', () => {
       expect(result).toEqual(mockCreatedUser);
     });
 
-    it('propagates DB error from pool.query', async () => {
+    it('propagates a database error', async () => {
       const userData = {
         username: 'newuser',
         email: 'new@test.com',
@@ -623,7 +629,7 @@ describe('User Model', () => {
       bcrypt.hash.mockResolvedValue('hashedPassword123');
       pool.query.mockRejectedValue(new Error('connection refused'));
 
-      await expect(User.create(userData)).rejects.toThrow('connection refused');
+      await expect(User.create(userData, AUDIT)).rejects.toThrow('connection refused');
     });
 
     it('creates user with custom roleId', async () => {
@@ -646,7 +652,7 @@ describe('User Model', () => {
       bcrypt.hash.mockResolvedValue('hashedPassword123');
       pool.query.mockResolvedValue({ rows: [mockCreatedUser] });
 
-      const result = await User.create(userData);
+      const result = await User.create(userData, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO users'), [
         'adminuser',
@@ -684,7 +690,7 @@ describe('User Model', () => {
       };
       pool.connect.mockResolvedValue(mockClient);
 
-      const result = await User.update('u0000000-0000-0000-0000-000000000001', updates);
+      const result = await User.update('u0000000-0000-0000-0000-000000000001', updates, AUDIT);
 
       expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
       expect(mockClient.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE users'), [
@@ -701,12 +707,13 @@ describe('User Model', () => {
     it('ignores groupId and does not touch group_id', async () => {
       pool.query.mockResolvedValue({ rows: [{}] });
 
-      await User.update('u0000000-0000-0000-0000-000000000001', {
-        username: 'updateduser',
-        groupId: 'g0000000-0000-0000-0000-000000000002',
-      });
+      await User.update(
+        'u0000000-0000-0000-0000-000000000001',
+        { username: 'updateduser', groupId: 'g0000000-0000-0000-0000-000000000002' },
+        AUDIT
+      );
 
-      const [sql, values] = pool.query.mock.calls[0];
+      const [sql, values] = pool.query.mock.calls.find(([text]) => text.includes('UPDATE users'));
       expect(sql).not.toContain('group_id');
       expect(values).toEqual(['updateduser', 'u0000000-0000-0000-0000-000000000001']);
     });
@@ -724,7 +731,7 @@ describe('User Model', () => {
 
       pool.query.mockResolvedValue({ rows: [mockUpdatedUser] });
 
-      const result = await User.update('u0000000-0000-0000-0000-000000000001', updates);
+      const result = await User.update('u0000000-0000-0000-0000-000000000001', updates, AUDIT);
 
       // Only provided fields are included in the query (no undefined values)
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE users'), [
@@ -737,7 +744,7 @@ describe('User Model', () => {
     it('returns null when user not found', async () => {
       pool.query.mockResolvedValue({ rows: [] });
 
-      const result = await User.update('u0000000-0000-0000-0000-000000000999', { username: 'newname' });
+      const result = await User.update('u0000000-0000-0000-0000-000000000999', { username: 'newname' }, AUDIT);
 
       expect(result).toBeNull();
     });
@@ -760,7 +767,7 @@ describe('User Model', () => {
       bcrypt.hash.mockResolvedValue('newHashedPassword');
       pool.query.mockResolvedValue({ rows: [mockUpdatedUser] });
 
-      const result = await User.updatePassword('u0000000-0000-0000-0000-000000000001', 'newpassword123');
+      const result = await User.updatePassword('u0000000-0000-0000-0000-000000000001', 'newpassword123', AUDIT);
 
       expect(bcrypt.hash).toHaveBeenCalledWith('newpassword123', expect.any(Number));
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE users'), [
@@ -774,7 +781,7 @@ describe('User Model', () => {
       bcrypt.hash.mockResolvedValue('newHashedPassword');
       pool.query.mockResolvedValue({ rows: [] });
 
-      const result = await User.updatePassword('u0000000-0000-0000-0000-000000000999', 'newpassword');
+      const result = await User.updatePassword('u0000000-0000-0000-0000-000000000999', 'newpassword', AUDIT);
 
       expect(result).toBeUndefined();
     });
@@ -782,7 +789,7 @@ describe('User Model', () => {
     it('propagates bcrypt.hash error', async () => {
       bcrypt.hash.mockRejectedValue(new Error('hash failure'));
 
-      await expect(User.updatePassword('u0000000-0000-0000-0000-000000000001', 'newpassword')).rejects.toThrow(
+      await expect(User.updatePassword('u0000000-0000-0000-0000-000000000001', 'newpassword', AUDIT)).rejects.toThrow(
         'hash failure'
       );
       expect(pool.query).not.toHaveBeenCalled();
@@ -797,14 +804,18 @@ describe('User Model', () => {
       pool.connect.mockResolvedValue(mockClient);
     });
 
-    /** Queue the transaction steps: BEGIN, advisory lock, user locks, survivor count, DELETE, COMMIT. */
+    /** Queue the transaction steps: BEGIN, advisory lock, user locks, survivor count, access DELETEs, DELETE, history, COMMIT. */
     const mockTransaction = ({ survivors, rows = [], rowCount = rows.length }) => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
         .mockResolvedValueOnce({}) // pg_advisory_xact_lock
         .mockResolvedValueOnce({}) // lock the target users
         .mockResolvedValueOnce({ rows: [{ n: survivors }] }) // remaining enabled admins
+        .mockResolvedValueOnce({ rows: [] }) // DELETE user_subjects
+        .mockResolvedValueOnce({ rows: [] }) // DELETE user_groups
+        .mockResolvedValueOnce({ rows: [] }) // DELETE subject_managers
         .mockResolvedValueOnce({ rows, rowCount }) // DELETE ... RETURNING
+        .mockResolvedValueOnce({}) // history
         .mockResolvedValueOnce({}); // COMMIT
     };
 
@@ -816,10 +827,10 @@ describe('User Model', () => {
       };
       mockTransaction({ survivors: 1, rows: [mockDeletedUser] });
 
-      const result = await User.delete('u0000000-0000-0000-0000-000000000001');
+      const result = await User.delete('u0000000-0000-0000-0000-000000000001', AUDIT);
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
-      expect(mockClient.query).toHaveBeenNthCalledWith(5, 'DELETE FROM users WHERE id = ANY($1) RETURNING *', [
+      expect(mockClient.query).toHaveBeenNthCalledWith(8, 'DELETE FROM users WHERE id = ANY($1) RETURNING *', [
         ['u0000000-0000-0000-0000-000000000001'],
       ]);
       expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
@@ -830,7 +841,7 @@ describe('User Model', () => {
     it('returns undefined when user not found', async () => {
       mockTransaction({ survivors: 1, rows: [] });
 
-      const result = await User.delete('u0000000-0000-0000-0000-000000000999');
+      const result = await User.delete('u0000000-0000-0000-0000-000000000999', AUDIT);
 
       expect(result).toBeUndefined();
     });
@@ -838,7 +849,7 @@ describe('User Model', () => {
     it('refuses to delete the last enabled admin and rolls back', async () => {
       mockTransaction({ survivors: 0 });
 
-      await expect(User.delete('u0000000-0000-0000-0000-000000000001')).rejects.toMatchObject({
+      await expect(User.delete('u0000000-0000-0000-0000-000000000001', AUDIT)).rejects.toMatchObject({
         statusCode: 400,
         message: 'Cannot delete the last enabled admin account',
       });
@@ -854,7 +865,7 @@ describe('User Model', () => {
     it('serializes concurrent deletions on an advisory lock', async () => {
       mockTransaction({ survivors: 2, rows: [{ id: 'x' }] });
 
-      await User.delete('x');
+      await User.delete('x', AUDIT);
 
       expect(mockClient.query).toHaveBeenNthCalledWith(2, 'SELECT pg_advisory_xact_lock($1)', [expect.any(Number)]);
     });
@@ -919,6 +930,7 @@ describe('User Model', () => {
       jest.isolateModules(() => {
         const mockPool = require('../../../src/db/pool');
         mockPool.query.mockResolvedValue({ rows: [{ id: 'u1', username: 'user', email: 'e@e.com' }] });
+        mockPool.connect.mockResolvedValue({ query: mockPool.query, release: jest.fn() });
         isolatedBcrypt = require('bcryptjs');
         isolatedBcrypt.hash.mockResolvedValue('mocked-hash');
         IsolatedUser = require('../../../src/models/User');
@@ -928,44 +940,26 @@ describe('User Model', () => {
 
     it('uses env-configured rounds when valid', async () => {
       const { IsolatedUser, isolatedBcrypt } = loadIsolatedUser('10');
-      await IsolatedUser.updatePassword('some-id', 'password');
+      await IsolatedUser.updatePassword('some-id', 'password', AUDIT);
       expect(isolatedBcrypt.hash).toHaveBeenCalledWith('password', 10);
     });
 
     it('defaults to 12 when env var is not a valid number', async () => {
       const { IsolatedUser, isolatedBcrypt } = loadIsolatedUser('notanumber');
-      await IsolatedUser.updatePassword('some-id', 'password');
+      await IsolatedUser.updatePassword('some-id', 'password', AUDIT);
       expect(isolatedBcrypt.hash).toHaveBeenCalledWith('password', 12);
     });
 
     it('defaults to 12 when env var is below minimum (< 4)', async () => {
       const { IsolatedUser, isolatedBcrypt } = loadIsolatedUser('2');
-      await IsolatedUser.updatePassword('some-id', 'password');
+      await IsolatedUser.updatePassword('some-id', 'password', AUDIT);
       expect(isolatedBcrypt.hash).toHaveBeenCalledWith('password', 12);
     });
 
     it('defaults to 12 when env var is above maximum (> 31)', async () => {
       const { IsolatedUser, isolatedBcrypt } = loadIsolatedUser('40');
-      await IsolatedUser.updatePassword('some-id', 'password');
+      await IsolatedUser.updatePassword('some-id', 'password', AUDIT);
       expect(isolatedBcrypt.hash).toHaveBeenCalledWith('password', 12);
-    });
-  });
-
-  describe('activate', () => {
-    it('sets user status to active', async () => {
-      pool.query.mockResolvedValue({});
-
-      await User.activate('u0000000-0000-0000-0000-000000000001');
-
-      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining("status = 'active'"), [
-        'u0000000-0000-0000-0000-000000000001',
-      ]);
-    });
-
-    it('propagates DB error', async () => {
-      pool.query.mockRejectedValue(new Error('connection refused'));
-
-      await expect(User.activate('u0000000-0000-0000-0000-000000000001')).rejects.toThrow('connection refused');
     });
   });
 
@@ -983,6 +977,9 @@ describe('User Model', () => {
         .mockResolvedValueOnce({}) // advisory lock
         .mockResolvedValueOnce({}) // lock the target users
         .mockResolvedValueOnce({ rows: [{ n: survivors }] }) // remaining enabled admins
+        .mockResolvedValueOnce({ rows: [] }) // DELETE user_subjects
+        .mockResolvedValueOnce({ rows: [] }) // DELETE user_groups
+        .mockResolvedValueOnce({ rows: [] }) // DELETE subject_managers
         .mockResolvedValueOnce({ rows: [], rowCount }) // DELETE ... RETURNING
         .mockResolvedValueOnce({}); // COMMIT
     };
@@ -990,9 +987,9 @@ describe('User Model', () => {
     it('executes DELETE … WHERE id = ANY and returns row count', async () => {
       mockTransaction({ survivors: 1, rowCount: 2 });
 
-      const result = await User.bulkDelete(['id1', 'id2']);
+      const result = await User.bulkDelete(['id1', 'id2'], AUDIT);
 
-      expect(mockClient.query).toHaveBeenNthCalledWith(5, expect.stringContaining('DELETE FROM users'), [
+      expect(mockClient.query).toHaveBeenNthCalledWith(8, expect.stringContaining('DELETE FROM users'), [
         ['id1', 'id2'],
       ]);
       expect(result).toBe(2);
@@ -1001,7 +998,7 @@ describe('User Model', () => {
     it('returns 0 when no rows matched', async () => {
       mockTransaction({ survivors: 1, rowCount: 0 });
 
-      const result = await User.bulkDelete(['nonexistent-id']);
+      const result = await User.bulkDelete(['nonexistent-id'], AUDIT);
 
       expect(result).toBe(0);
     });
@@ -1009,14 +1006,14 @@ describe('User Model', () => {
     it('refuses a batch that would remove every enabled admin', async () => {
       mockTransaction({ survivors: 0, rowCount: 0 });
 
-      await expect(User.bulkDelete(['admin-id'])).rejects.toMatchObject({ statusCode: 400 });
+      await expect(User.bulkDelete(['admin-id'], AUDIT)).rejects.toMatchObject({ statusCode: 400 });
       expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
     });
 
     it('propagates DB error', async () => {
       mockClient.query.mockRejectedValue(new Error('connection refused'));
 
-      await expect(User.bulkDelete(['id1'])).rejects.toThrow('connection refused');
+      await expect(User.bulkDelete(['id1'], AUDIT)).rejects.toThrow('connection refused');
       expect(mockClient.release).toHaveBeenCalled();
     });
   });

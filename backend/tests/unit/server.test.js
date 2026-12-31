@@ -16,7 +16,6 @@ jest.mock('../../src/models/User', () => ({
   update: jest.fn(),
   updateGroup: jest.fn(),
   updatePassword: jest.fn(),
-  activate: jest.fn(),
   delete: jest.fn(),
   verifyPassword: jest.fn(),
 }));

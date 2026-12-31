@@ -65,15 +65,18 @@ async function authRoutes(fastify, _options) {
         const defaultRole = await Role.findByName('user');
 
         // Always create user as pending — password must be set via the email link
-        const newUser = await User.create({
-          username,
-          email,
-          password: null,
-          firstName,
-          lastName,
-          studentId,
-          roleId: defaultRole.id,
-        });
+        const newUser = await User.create(
+          {
+            username,
+            email,
+            password: null,
+            firstName,
+            lastName,
+            studentId,
+            roleId: defaultRole.id,
+          },
+          { selfRegistered: true }
+        );
 
         // Always send setup email so the user can verify their address and set a password
         let setupEmailSent = false;

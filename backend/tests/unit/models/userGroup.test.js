@@ -12,6 +12,8 @@ const OTHER_GROUP_ID = 'g0000000-0000-0000-0000-000000000002';
 const ASSIGNMENT_ID = 'a0000000-0000-0000-0000-000000000001';
 const SUBJECT_ID = 's0000000-0000-0000-0000-000000000001';
 
+const AUDIT = { actorId: 'c0000000-0000-4000-8000-000000000001' };
+
 describe('UserGroup Model', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -119,7 +121,7 @@ describe('UserGroup Model', () => {
     /**
      * Queue the transaction in statement order:
      * BEGIN, hierarchy, lock assignment, lock user, role, lock membership, lock group, existing membership,
-     * [DELETE when replacing], capacity, INSERT, COMMIT.
+     * [DELETE when replacing], capacity, INSERT, [previous group name when replacing], history, COMMIT.
      */
     const queue = ({
       hierarchy = hierarchyRow,
@@ -159,7 +161,7 @@ describe('UserGroup Model', () => {
       }
       q.mockResolvedValueOnce({ rows: existing ? [existing] : [] });
       if (replacing) {
-        q.mockResolvedValueOnce({}); // DELETE previous membership
+        q.mockResolvedValueOnce({ rows: [{ group_id: OTHER_GROUP_ID }] }); // DELETE previous membership
       }
       q.mockResolvedValueOnce({ rows: [{ max_members: maxMembers, member_count: memberCount }] });
       if (insertError) {
@@ -167,6 +169,10 @@ describe('UserGroup Model', () => {
       } else {
         q.mockResolvedValueOnce({}); // INSERT
       }
+      if (replacing) {
+        q.mockResolvedValueOnce({ rows: [{ name: 'Other' }] }); // name of the previous group
+      }
+      q.mockResolvedValueOnce({}); // history
       q.mockResolvedValueOnce({}); // COMMIT
     };
 
@@ -176,7 +182,7 @@ describe('UserGroup Model', () => {
     it('assigns when the group exists, the user is an active subject member, no existing membership, and capacity allows', async () => {
       queue();
 
-      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID);
+      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT);
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
       expect(mockClient.query).toHaveBeenNthCalledWith(
@@ -198,7 +204,7 @@ describe('UserGroup Model', () => {
     it('locks the membership row, then the group row, and only then counts members', async () => {
       queue();
 
-      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID);
+      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT);
 
       const statements = sql();
       const membershipLock = statements.findIndex((s) => s.includes('FROM user_subjects') && s.includes('FOR UPDATE'));
@@ -226,7 +232,7 @@ describe('UserGroup Model', () => {
     it('counts every membership row, not only enabled users', async () => {
       queue();
 
-      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID);
+      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT);
 
       const countStatement = sql().find((s) => s.includes('COUNT(*)::int'));
       expect(countStatement).toContain('FROM user_groups');
@@ -237,7 +243,7 @@ describe('UserGroup Model', () => {
     it('throws 404 when the group does not exist', async () => {
       queue({ hierarchy: null });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID)).rejects.toMatchObject({
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT)).rejects.toMatchObject({
         statusCode: 404,
         message: 'Group not found',
       });
@@ -248,7 +254,7 @@ describe('UserGroup Model', () => {
     it('throws 403 when the user is not a member of the parent subject (applies to ALL callers, admin included)', async () => {
       queue({ membership: null });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID)).rejects.toMatchObject({
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT)).rejects.toMatchObject({
         statusCode: 403,
         message: 'User is not an active member of this subject',
       });
@@ -258,7 +264,9 @@ describe('UserGroup Model', () => {
     it('throws 403 when the subject membership is suspended', async () => {
       queue({ membership: { enabled: false } });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT)).rejects.toMatchObject({
+        statusCode: 403,
+      });
       // The membership check must be the locked read, so suspension serializes with us
       expect(mockClient.query).toHaveBeenNthCalledWith(6, expect.stringContaining('FOR UPDATE'), [USER_ID, SUBJECT_ID]);
     });
@@ -266,7 +274,7 @@ describe('UserGroup Model', () => {
     it.each(['admin', 'subject_manager'])('throws 403 when the target is %s', async (roleName) => {
       queue({ roleName });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true })).rejects.toMatchObject({
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true }, AUDIT)).rejects.toMatchObject({
         statusCode: 403,
         message: 'Admins and Subject Managers cannot be assigned to a group',
       });
@@ -276,7 +284,7 @@ describe('UserGroup Model', () => {
     it('throws 409 when the user already has a group for the assignment and replace is false', async () => {
       queue({ existing: { user_id: USER_ID, assignment_id: ASSIGNMENT_ID, group_id: OTHER_GROUP_ID } });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: false })).rejects.toMatchObject({
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: false }, AUDIT)).rejects.toMatchObject({
         statusCode: 409,
         message: 'User is already in a group for this assignment',
       });
@@ -289,7 +297,7 @@ describe('UserGroup Model', () => {
         replacing: true,
       });
 
-      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true });
+      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true }, AUDIT);
 
       expect(sql().some((s) => s.startsWith('DELETE FROM user_groups'))).toBe(true);
       expect(sql().some((s) => s.includes('INSERT INTO user_groups'))).toBe(true);
@@ -299,7 +307,7 @@ describe('UserGroup Model', () => {
     it('is a no-op when replace is true and the user is already in the target group', async () => {
       queue({ existing: { user_id: USER_ID, assignment_id: ASSIGNMENT_ID, group_id: GROUP_ID } });
 
-      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true });
+      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true }, AUDIT);
 
       expect(sql().some((s) => s.includes('INSERT INTO user_groups'))).toBe(false);
       expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
@@ -308,7 +316,7 @@ describe('UserGroup Model', () => {
     it('throws 409 when the group is full', async () => {
       queue({ maxMembers: 2, memberCount: 2 });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID)).rejects.toMatchObject({
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT)).rejects.toMatchObject({
         statusCode: 409,
         message: 'Group is full',
       });
@@ -319,7 +327,7 @@ describe('UserGroup Model', () => {
     it('allows assignment when max_members is null (unlimited)', async () => {
       queue({ maxMembers: null, memberCount: 999 });
 
-      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID);
+      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT);
 
       expect(sql().some((s) => s.includes('INSERT INTO user_groups'))).toBe(true);
       expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
@@ -330,7 +338,7 @@ describe('UserGroup Model', () => {
       dup.code = '23505';
       queue({ insertError: dup });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID)).rejects.toMatchObject({
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT)).rejects.toMatchObject({
         statusCode: 409,
         message: 'User is already in a group for this assignment',
       });
@@ -342,7 +350,7 @@ describe('UserGroup Model', () => {
       boom.code = '53100';
       queue({ insertError: boom });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID)).rejects.toThrow('disk full');
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT)).rejects.toThrow('disk full');
       expect(mockClient.release).toHaveBeenCalled();
     });
 
@@ -358,10 +366,11 @@ describe('UserGroup Model', () => {
         .mockResolvedValueOnce({ rows: [] }) // existing membership
         .mockResolvedValueOnce({ rows: [{ max_members: 5, member_count: 0 }] })
         .mockResolvedValueOnce({}) // INSERT
+        .mockResolvedValueOnce({}) // history
         .mockRejectedValueOnce(new Error('commit failed'))
         .mockResolvedValueOnce({}); // ROLLBACK
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID)).rejects.toThrow('commit failed');
+      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, {}, AUDIT)).rejects.toThrow('commit failed');
       expect(mockClient.release).toHaveBeenCalled();
     });
   });
@@ -395,9 +404,10 @@ describe('UserGroup Model', () => {
         .mockResolvedValueOnce({ rows: [] }) // existing membership
         .mockResolvedValueOnce({ rows: [{ max_members: 5, member_count: 0 }] })
         .mockResolvedValueOnce({}) // INSERT
+        .mockResolvedValueOnce({}) // history
         .mockResolvedValueOnce({}); // COMMIT
 
-      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { enforcePolicy: true });
+      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { enforcePolicy: true }, AUDIT);
 
       const sql = mockClient.query.mock.calls.map((c) => c[0]);
       const assignmentLock = sql.findIndex((q) => q.includes('FROM assignments') && q.includes('FOR SHARE'));
@@ -415,7 +425,9 @@ describe('UserGroup Model', () => {
     it('rejects a self-service join when the assignment was locked mid-request', async () => {
       queuePolicy({ joinLocked: true });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { enforcePolicy: true })).rejects.toMatchObject({
+      await expect(
+        UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { enforcePolicy: true }, AUDIT)
+      ).rejects.toMatchObject({
         statusCode: 403,
         message: expect.stringMatching(/locked for this assignment/i),
       });
@@ -425,7 +437,9 @@ describe('UserGroup Model', () => {
     it('rejects a self-service join when the group was disabled mid-request', async () => {
       queuePolicy({ groupEnabled: false });
 
-      await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { enforcePolicy: true })).rejects.toMatchObject({
+      await expect(
+        UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { enforcePolicy: true }, AUDIT)
+      ).rejects.toMatchObject({
         statusCode: 400,
         message: 'Cannot join a disabled group',
       });
@@ -444,9 +458,10 @@ describe('UserGroup Model', () => {
         .mockResolvedValueOnce({ rows: [] }) // existing membership
         .mockResolvedValueOnce({ rows: [{ max_members: 5, member_count: 0 }] })
         .mockResolvedValueOnce({}) // INSERT
+        .mockResolvedValueOnce({}) // history
         .mockResolvedValueOnce({}); // COMMIT
 
-      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true });
+      await UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true }, AUDIT);
 
       expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
     });
@@ -465,16 +480,19 @@ describe('UserGroup Model', () => {
         .mockResolvedValueOnce({}) // BEGIN
         .mockResolvedValueOnce({ rows: [{ join_locked: false }] })
         .mockResolvedValueOnce({ rows: [row] })
+        .mockResolvedValueOnce({}) // history
         .mockResolvedValueOnce({}); // COMMIT
 
-      expect(await UserGroup.leaveGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID)).toEqual(row);
+      expect(await UserGroup.leaveGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID, {}, AUDIT)).toEqual(row);
       expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
     });
 
     it('refuses to leave a locked assignment and deletes nothing', async () => {
       mockClient.query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ join_locked: true }] });
 
-      await expect(UserGroup.leaveGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(UserGroup.leaveGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID, {}, AUDIT)).rejects.toMatchObject({
+        statusCode: 403,
+      });
       // The read must lock, or setJoinLocked can commit between check and delete
       expect(mockClient.query.mock.calls[1][0]).toContain('FOR SHARE');
       expect(mockClient.query.mock.calls.some(([sql]) => String(sql).startsWith('DELETE'))).toBe(false);
@@ -488,16 +506,20 @@ describe('UserGroup Model', () => {
         .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({});
 
-      expect(await UserGroup.leaveGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID)).toBeNull();
+      expect(await UserGroup.leaveGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID, {}, AUDIT)).toBeNull();
     });
   });
 
   describe('removeFromGroup', () => {
+    beforeEach(() => {
+      pool.connect.mockResolvedValue({ query: pool.query, release: jest.fn() });
+    });
+
     it('deletes only when the membership still points at the expected group', async () => {
       const row = { user_id: USER_ID, assignment_id: ASSIGNMENT_ID, group_id: GROUP_ID };
       pool.query.mockResolvedValue({ rows: [row] });
 
-      const result = await UserGroup.removeFromGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID);
+      const result = await UserGroup.removeFromGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('AND group_id = $3'), [
         USER_ID,
@@ -510,7 +532,7 @@ describe('UserGroup Model', () => {
     it('returns null when the user was moved to another group first', async () => {
       pool.query.mockResolvedValue({ rows: [] });
 
-      expect(await UserGroup.removeFromGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID)).toBeNull();
+      expect(await UserGroup.removeFromGroup(USER_ID, ASSIGNMENT_ID, GROUP_ID, AUDIT)).toBeNull();
     });
   });
 });

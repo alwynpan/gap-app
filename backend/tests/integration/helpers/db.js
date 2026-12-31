@@ -33,6 +33,7 @@ function getPool() {
 async function cleanDatabase() {
   const db = getPool();
   await db.query(`
+    DELETE FROM audit_log WHERE TRUE;
     DELETE FROM password_reset_tokens WHERE TRUE;
     DELETE FROM user_groups WHERE TRUE;
     DELETE FROM subject_managers WHERE TRUE;

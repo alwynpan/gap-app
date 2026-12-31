@@ -104,5 +104,26 @@ test.describe('Hierarchy workflow', () => {
       .getByRole('button', { name: 'Join', exact: true })
       .click();
     await expect(page.getByText('User is already in a group for this assignment')).toBeVisible({ timeout: 10000 });
+
+    // ── 9. The history has every step above, with who made it ────────────
+    const history = await query(
+      `SELECT h.action, actor.username AS actor, target.username AS target,
+              COALESCE(h.group_name, h.assignment_name, h.subject_name) AS name
+       FROM audit_log h
+       JOIN users actor ON actor.id = h.actor_id
+       LEFT JOIN users target ON target.id = h.user_id
+       ORDER BY h.id`
+    );
+    expect(history.map((h) => [h.actor, h.action, h.target, h.name])).toEqual([
+      ['admin', 'subject.created', null, 'Flow Subject'],
+      ['admin', 'assignment.created', null, 'Flow Assignment'],
+      ['admin', 'group.created', null, 'Flow Group A'],
+      ['admin', 'group.created', null, 'Flow Group B'],
+      ['admin', 'member.added', 'flowuser', 'Flow Subject'],
+      ['admin', 'group.member_added', 'flowuser', 'Flow Group A'],
+      ['flowuser', 'group.left', 'flowuser', 'Flow Group A'],
+      ['flowuser', 'group.joined', 'flowuser', 'Flow Group B'],
+      ['flowuser', 'group.left', 'flowuser', 'Flow Group B'],
+    ]);
   });
 });

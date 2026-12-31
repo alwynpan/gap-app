@@ -1,4 +1,8 @@
 const pool = require('../db/pool');
+const { withTransaction } = require('../db/transaction');
+const AuditLog = require('./AuditLog');
+
+const { ACTIONS } = AuditLog;
 
 class Assignment {
   static async findAll(filters = {}) {
@@ -45,15 +49,20 @@ class Assignment {
     return result.rows[0] || null;
   }
 
-  static async create(subjectId, name) {
-    const result = await pool.query('INSERT INTO assignments (subject_id, name) VALUES ($1, $2) RETURNING *', [
-      subjectId,
-      name,
-    ]);
-    return result.rows[0];
+  /** @param {import('./AuditLog').Audit} audit */
+  static create(subjectId, name, audit) {
+    return withTransaction(async (client) => {
+      const { rows } = await client.query('INSERT INTO assignments (subject_id, name) VALUES ($1, $2) RETURNING *', [
+        subjectId,
+        name,
+      ]);
+      await AuditLog.record(client, audit, [{ action: ACTIONS.ASSIGNMENT_CREATED, assignmentId: rows[0].id }]);
+      return rows[0];
+    });
   }
 
-  static async update(id, updates) {
+  /** @param {import('./AuditLog').Audit} audit */
+  static update(id, updates, audit) {
     const fieldMap = {
       name: 'name',
     };
@@ -79,16 +88,39 @@ class Assignment {
     setClauses.push('updated_at = CURRENT_TIMESTAMP');
     values.push(id);
 
-    const result = await pool.query(
-      `UPDATE assignments SET ${setClauses.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
-      values
-    );
-    return result.rows[0];
+    return withTransaction(async (client) => {
+      const before = await client.query('SELECT name FROM assignments WHERE id = $1 FOR UPDATE', [id]);
+      const result = await client.query(
+        `UPDATE assignments SET ${setClauses.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
+        values
+      );
+      const previousName = before.rows[0]?.name;
+      const renamed = result.rows[0]?.name !== previousName;
+      await AuditLog.record(
+        client,
+        audit,
+        renamed ? [{ action: ACTIONS.ASSIGNMENT_RENAMED, assignmentId: id, details: { previousName } }] : []
+      );
+      return result.rows[0];
+    });
   }
 
-  static async delete(id) {
-    const result = await pool.query('DELETE FROM assignments WHERE id = $1 RETURNING *', [id]);
-    return result.rows[0];
+  /** @param {import('./AuditLog').Audit} audit */
+  static delete(id, audit) {
+    return withTransaction(async (client) => {
+      const locked = await client.query('SELECT 1 FROM assignments WHERE id = $1 FOR UPDATE', [id]);
+      if (locked.rows.length === 0) {
+        return undefined;
+      }
+      // Counted from the rows this transaction locks or deletes itself: a plain
+      // count can include a row that someone else is deleting at the same time.
+      const groups = await client.query('SELECT 1 FROM groups WHERE assignment_id = $1 ORDER BY id FOR UPDATE', [id]);
+      const groupMembers = await client.query('DELETE FROM user_groups WHERE assignment_id = $1', [id]);
+      const details = { groups: groups.rowCount, groupMembers: groupMembers.rowCount };
+      await AuditLog.record(client, audit, [{ action: ACTIONS.ASSIGNMENT_DELETED, assignmentId: id, details }]);
+      const result = await client.query('DELETE FROM assignments WHERE id = $1 RETURNING *', [id]);
+      return result.rows[0];
+    });
   }
 
   /**
@@ -96,14 +128,21 @@ class Assignment {
    * Replaces the former global config flag, so a manager can only affect the
    * assignments they manage.
    *
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<object|null>} The updated row, or null when not found.
    */
-  static async setJoinLocked(id, locked) {
-    const result = await pool.query(
-      'UPDATE assignments SET join_locked = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *',
-      [id, locked]
-    );
-    return result.rows[0] || null;
+  static setJoinLocked(id, locked, audit) {
+    return withTransaction(async (client) => {
+      const before = await client.query('SELECT join_locked FROM assignments WHERE id = $1 FOR NO KEY UPDATE', [id]);
+      const result = await client.query(
+        'UPDATE assignments SET join_locked = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *',
+        [id, locked]
+      );
+      const action = locked ? ACTIONS.ASSIGNMENT_JOIN_LOCKED : ACTIONS.ASSIGNMENT_JOIN_UNLOCKED;
+      const changed = result.rows.length > 0 && before.rows[0].join_locked !== locked;
+      await AuditLog.record(client, audit, changed ? [{ action, assignmentId: id }] : []);
+      return result.rows[0] || null;
+    });
   }
 
   /** Assignments in the user's subjects (derived participation, enabled memberships only). */

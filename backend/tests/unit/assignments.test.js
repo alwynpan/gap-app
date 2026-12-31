@@ -272,7 +272,7 @@ describe('Assignments Routes', () => {
 
     it('rejects invalid body', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/assignments_post']({ body: { name: 'A1' } }, mockReply);
+      await handlers['/assignments_post']({ user: { id: ADMIN_ID, role: 'admin' }, body: { name: 'A1' } }, mockReply);
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: expect.any(String) });
       expect(Assignment.create).not.toHaveBeenCalled();
@@ -281,7 +281,10 @@ describe('Assignments Routes', () => {
     it('returns 404 when subject not found', async () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue(null);
-      await handlers['/assignments_post']({ body: { subjectId: SUBJECT_ID, name: 'A1' } }, mockReply);
+      await handlers['/assignments_post'](
+        { user: { id: ADMIN_ID, role: 'admin' }, body: { subjectId: SUBJECT_ID, name: 'A1' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(404);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Subject not found' });
     });
@@ -290,7 +293,10 @@ describe('Assignments Routes', () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
       Assignment.findByName.mockResolvedValue({ id: ASSIGNMENT_ID, name: 'A1' });
-      await handlers['/assignments_post']({ body: { subjectId: SUBJECT_ID, name: 'A1' } }, mockReply);
+      await handlers['/assignments_post'](
+        { user: { id: ADMIN_ID, role: 'admin' }, body: { subjectId: SUBJECT_ID, name: 'A1' } },
+        mockReply
+      );
       expect(Assignment.findByName).toHaveBeenCalledWith(SUBJECT_ID, 'A1');
       expect(mockReply.code).toHaveBeenCalledWith(409);
       expect(Assignment.create).not.toHaveBeenCalled();
@@ -302,8 +308,11 @@ describe('Assignments Routes', () => {
       Assignment.findByName.mockResolvedValue(null);
       const created = { id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'A1' };
       Assignment.create.mockResolvedValue(created);
-      await handlers['/assignments_post']({ body: { subjectId: SUBJECT_ID, name: 'A1' } }, mockReply);
-      expect(Assignment.create).toHaveBeenCalledWith(SUBJECT_ID, 'A1');
+      await handlers['/assignments_post'](
+        { user: { id: ADMIN_ID, role: 'admin' }, body: { subjectId: SUBJECT_ID, name: 'A1' } },
+        mockReply
+      );
+      expect(Assignment.create).toHaveBeenCalledWith(SUBJECT_ID, 'A1', { actorId: ADMIN_ID });
       expect(mockReply.code).toHaveBeenCalledWith(201);
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'Assignment created successfully',
@@ -317,7 +326,10 @@ describe('Assignments Routes', () => {
       Assignment.findByName.mockResolvedValue(null);
       Assignment.create.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
-      await handlers['/assignments_post']({ body: { subjectId: SUBJECT_ID, name: 'A1' } }, mockReply);
+      await handlers['/assignments_post'](
+        { user: { id: ADMIN_ID, role: 'admin' }, body: { subjectId: SUBJECT_ID, name: 'A1' } },
+        mockReply
+      );
       expect(mockLogger.error).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(500);
     });
@@ -340,14 +352,20 @@ describe('Assignments Routes', () => {
 
     it('returns 400 for invalid UUID', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/assignments/:id_put']({ params: { id: 'bad' }, body: { name: 'A1' } }, mockReply);
+      await handlers['/assignments/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: 'bad' }, body: { name: 'A1' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid assignment ID' });
     });
 
     it('rejects invalid body', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/assignments/:id_put']({ params: { id: ASSIGNMENT_ID }, body: { name: '' } }, mockReply);
+      await handlers['/assignments/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: ASSIGNMENT_ID }, body: { name: '' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: expect.any(String) });
     });
@@ -355,7 +373,10 @@ describe('Assignments Routes', () => {
     it('returns 404 when assignment not found', async () => {
       const { handlers, mockReply } = setup();
       Assignment.findById.mockResolvedValue(null);
-      await handlers['/assignments/:id_put']({ params: { id: ASSIGNMENT_ID }, body: { name: 'New' } }, mockReply);
+      await handlers['/assignments/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: ASSIGNMENT_ID }, body: { name: 'New' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(404);
     });
 
@@ -363,7 +384,10 @@ describe('Assignments Routes', () => {
       const { handlers, mockReply } = setup();
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'Old' });
       Assignment.findByName.mockResolvedValue({ id: ASSIGNMENT_ID_2, name: 'New' });
-      await handlers['/assignments/:id_put']({ params: { id: ASSIGNMENT_ID }, body: { name: 'New' } }, mockReply);
+      await handlers['/assignments/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: ASSIGNMENT_ID }, body: { name: 'New' } },
+        mockReply
+      );
       expect(Assignment.findByName).toHaveBeenCalledWith(SUBJECT_ID, 'New');
       expect(mockReply.code).toHaveBeenCalledWith(409);
       expect(Assignment.update).not.toHaveBeenCalled();
@@ -375,8 +399,11 @@ describe('Assignments Routes', () => {
       Assignment.findByName.mockResolvedValue(null);
       const updated = { id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'New' };
       Assignment.update.mockResolvedValue(updated);
-      await handlers['/assignments/:id_put']({ params: { id: ASSIGNMENT_ID }, body: { name: 'New' } }, mockReply);
-      expect(Assignment.update).toHaveBeenCalledWith(ASSIGNMENT_ID, { name: 'New' });
+      await handlers['/assignments/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: ASSIGNMENT_ID }, body: { name: 'New' } },
+        mockReply
+      );
+      expect(Assignment.update).toHaveBeenCalledWith(ASSIGNMENT_ID, { name: 'New' }, { actorId: ADMIN_ID });
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'Assignment updated successfully',
         assignment: updated,
@@ -387,7 +414,10 @@ describe('Assignments Routes', () => {
       const { handlers, mockReply } = setup();
       Assignment.findById.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
-      await handlers['/assignments/:id_put']({ params: { id: ASSIGNMENT_ID }, body: { name: 'New' } }, mockReply);
+      await handlers['/assignments/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: ASSIGNMENT_ID }, body: { name: 'New' } },
+        mockReply
+      );
       expect(mockLogger.error).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(500);
     });
@@ -410,14 +440,20 @@ describe('Assignments Routes', () => {
 
     it('returns 400 for invalid UUID', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/assignments/:id_delete']({ params: { id: 'bad' } }, mockReply);
+      await handlers['/assignments/:id_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: 'bad' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
     });
 
     it('returns 404 when assignment not found', async () => {
       const { handlers, mockReply } = setup();
       Assignment.findById.mockResolvedValue(null);
-      await handlers['/assignments/:id_delete']({ params: { id: ASSIGNMENT_ID } }, mockReply);
+      await handlers['/assignments/:id_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: ASSIGNMENT_ID } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(404);
       expect(Assignment.delete).not.toHaveBeenCalled();
     });
@@ -426,8 +462,11 @@ describe('Assignments Routes', () => {
       const { handlers, mockReply } = setup();
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
       Assignment.delete.mockResolvedValue({ id: ASSIGNMENT_ID });
-      await handlers['/assignments/:id_delete']({ params: { id: ASSIGNMENT_ID } }, mockReply);
-      expect(Assignment.delete).toHaveBeenCalledWith(ASSIGNMENT_ID);
+      await handlers['/assignments/:id_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: ASSIGNMENT_ID } },
+        mockReply
+      );
+      expect(Assignment.delete).toHaveBeenCalledWith(ASSIGNMENT_ID, { actorId: ADMIN_ID });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Assignment deleted successfully' });
     });
 
@@ -436,7 +475,10 @@ describe('Assignments Routes', () => {
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID });
       Assignment.delete.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
-      await handlers['/assignments/:id_delete']({ params: { id: ASSIGNMENT_ID } }, mockReply);
+      await handlers['/assignments/:id_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: ASSIGNMENT_ID } },
+        mockReply
+      );
       expect(mockLogger.error).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(500);
     });
@@ -664,7 +706,12 @@ describe('Assignments Routes', () => {
         mockReply
       );
       expect(Group.findByNames).toHaveBeenCalledWith(ASSIGNMENT_ID, ['G1']);
-      expect(UserGroup.assignUserToGroup).toHaveBeenCalledWith(USER_ID, GROUP_ID, { replace: true });
+      expect(UserGroup.assignUserToGroup).toHaveBeenCalledWith(
+        USER_ID,
+        GROUP_ID,
+        { replace: true },
+        { actorId: ADMIN_ID, source: 'import' }
+      );
       expect(mockReply.send).toHaveBeenCalledWith({ imported: 1, skipped: [], errors: [] });
     });
 

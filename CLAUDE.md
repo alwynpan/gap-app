@@ -73,8 +73,8 @@ pnpm --filter gap-frontend lint:fix     # Auto-fix frontend lint issues
 - `backend/src/middleware/auth.js` — Fastify plugin: registers `@fastify/jwt`, provides `verifyToken` decorator
 - `backend/src/middleware/rbac.js` — Fastify plugin: `checkRole` checks if user's role is in the allowed list (admin
   always passes); also provides `requireAdmin`, `requireSubjectManager` and `assertManagesSubject` helpers
-- `backend/src/models/` — Data access layer (User, Subject, Assignment, Group, UserGroup, Role) using raw SQL via `pg`
-  pool
+- `backend/src/models/` — Data access layer (User, Subject, Assignment, Group, UserGroup, Role, PasswordResetToken,
+  AuditLog) using raw SQL via `pg` pool
 - `backend/src/routes/` — Route handlers registered as Fastify plugins (auth, users, subjects, assignments, groups)
 - Data hierarchy: subjects → assignments → groups. Users enrol in subjects (`user_subjects` m2m); group membership is
   per assignment (`user_groups`, at most one group per user per assignment); manager scoping via `subject_managers` m2m.
@@ -156,7 +156,24 @@ concurrent joins both saw stale capacity and exceeded `max_members`. Other write
 in the same order: `Subject.setMemberEnabled` and `Subject.removeUser` take `users` (subject-manager callers only) then
 `user_subjects`, and `Group.updateWithCapacityCheck` takes only `groups`. `Subject.setManagers` takes the `subjects` row
 (FOR UPDATE, so two replacements cannot merge), then `users` (FOR SHARE, so a chosen manager cannot lose the role
-meanwhile), then the manager rows; `Subject.addManagedSubjects` follows the same order.
+meanwhile), then the manager rows; `Subject.addManagedSubjects` follows the same order. Deletions follow the full order:
+`subjects`, `assignments`, `users`, `user_subjects`, `groups`, `user_groups`, `subject_managers`. They delete
+memberships, seats and manager rows themselves instead of leaving them to the cascade, which keeps that order and gives
+the history exact counts.
+
+History of changes (`audit_log`, migration 020): every change to an account, subject, assignment, group or membership
+writes a row in the same transaction, so neither is saved without the other. A route with several steps (create a
+student, enrol, place, send a link) still commits each step on its own, each with its own row. Only admins may ever read
+it, and no endpoint returns it yet. Every model method that changes data takes `audit` as its **last** argument
+(`{ actorId, source: 'import' }`; self-registration passes `{ selfRegistered: true }`), and `AuditLog.record` throws
+when there is no actor. Rows name people by ID only and never hold personal data: an account update lists the changed
+fields, not their values (only the role and the enabled flag keep theirs). Subject, assignment and group names are saved
+in the row, and the table has no foreign keys, so rows outlive what they describe; record a deletion before deleting. A
+change that alters nothing writes no row. Deleting a subject or assignment writes one row with counts; suspending or
+removing someone, changing their role or deleting their account also writes one row per group or subject they lose, with
+the `cause`. Logins and forgot-password requests are not recorded. `services/auditCleanup.js` deletes rows older than
+two years when the server starts and then once a day. `tests/integration/audit.test.js` fails when a route that changes
+data has no history case.
 
 Identity is case-insensitive for both username (migration 012) and email (migration 015), with `LOWER()` unique indexes
 and lowercasing at the Zod boundary. Migration 016 adds the same for subject/assignment/group names, which the models

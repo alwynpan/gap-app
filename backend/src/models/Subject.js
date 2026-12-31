@@ -1,5 +1,9 @@
 const pool = require('../db/pool');
+const { withTransaction } = require('../db/transaction');
+const AuditLog = require('./AuditLog');
 const Role = require('./Role');
+
+const { ACTIONS } = AuditLog;
 
 /** Locks the role, so a promotion cannot commit between this check and the change. */
 async function assertNotStaff(client, userId, message) {
@@ -29,6 +33,23 @@ async function lockSubjectManagers(client, userIds) {
   if (users.some((u) => u.role_name !== 'subject_manager')) {
     throw Object.assign(new Error('All managers must have the subject manager role'), { statusCode: 400 });
   }
+}
+
+/** Take a member out of every group in the subject. Returns the history entries. */
+async function removeFromSubjectGroups(client, subjectId, userId, cause) {
+  const { rows } = await client.query(
+    `DELETE FROM user_groups ug
+     USING assignments a
+     WHERE ug.assignment_id = a.id AND a.subject_id = $1 AND ug.user_id = $2
+     RETURNING ug.group_id`,
+    [subjectId, userId]
+  );
+  return rows.map((r) => ({
+    action: ACTIONS.GROUP_MEMBER_REMOVED,
+    userId,
+    groupId: r.group_id,
+    details: { cause },
+  }));
 }
 
 // member_count counts active participants only, matching isMember's rule that a
@@ -62,12 +83,17 @@ class Subject {
     return result.rows[0] || null;
   }
 
-  static async create(name) {
-    const result = await pool.query('INSERT INTO subjects (name) VALUES ($1) RETURNING *', [name]);
-    return result.rows[0];
+  /** @param {import('./AuditLog').Audit} audit */
+  static create(name, audit) {
+    return withTransaction(async (client) => {
+      const { rows } = await client.query('INSERT INTO subjects (name) VALUES ($1) RETURNING *', [name]);
+      await AuditLog.record(client, audit, [{ action: ACTIONS.SUBJECT_CREATED, subjectId: rows[0].id }]);
+      return rows[0];
+    });
   }
 
-  static async update(id, updates) {
+  /** @param {import('./AuditLog').Audit} audit */
+  static update(id, updates, audit) {
     const fieldMap = {
       name: 'name',
     };
@@ -93,16 +119,54 @@ class Subject {
     setClauses.push('updated_at = CURRENT_TIMESTAMP');
     values.push(id);
 
-    const result = await pool.query(
-      `UPDATE subjects SET ${setClauses.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
-      values
-    );
-    return result.rows[0];
+    return withTransaction(async (client) => {
+      const before = await client.query('SELECT name FROM subjects WHERE id = $1 FOR UPDATE', [id]);
+      const result = await client.query(
+        `UPDATE subjects SET ${setClauses.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
+        values
+      );
+      const previousName = before.rows[0]?.name;
+      const renamed = result.rows[0]?.name !== previousName;
+      await AuditLog.record(
+        client,
+        audit,
+        renamed ? [{ action: ACTIONS.SUBJECT_RENAMED, subjectId: id, details: { previousName } }] : []
+      );
+      return result.rows[0];
+    });
   }
 
-  static async delete(id) {
-    const result = await pool.query('DELETE FROM subjects WHERE id = $1 RETURNING *', [id]);
-    return result.rows[0];
+  /** @param {import('./AuditLog').Audit} audit */
+  static delete(id, audit) {
+    return withTransaction(async (client) => {
+      const locked = await client.query('SELECT 1 FROM subjects WHERE id = $1 FOR UPDATE', [id]);
+      if (locked.rows.length === 0) {
+        return undefined;
+      }
+      // Counted from the rows this transaction locks or deletes itself: a plain
+      // count can include a row that someone else is deleting at the same time.
+      const assignments = await client.query(
+        'SELECT id FROM assignments WHERE subject_id = $1 ORDER BY id FOR UPDATE',
+        [id]
+      );
+      const assignmentIds = assignments.rows.map((a) => a.id);
+      const members = await client.query('DELETE FROM user_subjects WHERE subject_id = $1', [id]);
+      const groups = await client.query('SELECT 1 FROM groups WHERE assignment_id = ANY($1) ORDER BY id FOR UPDATE', [
+        assignmentIds,
+      ]);
+      const groupMembers = await client.query('DELETE FROM user_groups WHERE assignment_id = ANY($1)', [assignmentIds]);
+      const managers = await client.query('DELETE FROM subject_managers WHERE subject_id = $1', [id]);
+      const details = {
+        assignments: assignments.rowCount,
+        groups: groups.rowCount,
+        members: members.rowCount,
+        managers: managers.rowCount,
+        groupMembers: groupMembers.rowCount,
+      };
+      await AuditLog.record(client, audit, [{ action: ACTIONS.SUBJECT_DELETED, subjectId: id, details }]);
+      const result = await client.query('DELETE FROM subjects WHERE id = $1 RETURNING *', [id]);
+      return result.rows[0];
+    });
   }
 
   /**
@@ -169,9 +233,10 @@ class Subject {
    *
    * @param {string} subjectId
    * @param {string[]} userIds
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<{added: number, alreadyEnrolled: number, suspended: number}>}
    */
-  static async addUsers(subjectId, userIds) {
+  static async addUsers(subjectId, userIds, audit) {
     if (!userIds || userIds.length === 0) {
       return { added: 0, alreadyEnrolled: 0, suspended: 0 };
     }
@@ -197,6 +262,11 @@ class Subject {
          FROM user_subjects us
          WHERE us.subject_id = $1 AND us.user_id = ANY($2::uuid[])`,
         [subjectId, userIds]
+      );
+      await AuditLog.record(
+        client,
+        audit,
+        inserted.rows.map((r) => ({ action: ACTIONS.MEMBER_ADDED, userId: r.user_id, subjectId }))
       );
 
       await client.query('COMMIT');
@@ -228,9 +298,10 @@ class Subject {
    * user_groups rows for a subject the user no longer belongs to).
    *
    * @param {{ regularUsersOnly?: boolean }} options - refuse staff, for subject-manager callers.
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<boolean>} true if a subject membership was removed.
    */
-  static async removeUser(subjectId, userId, { regularUsersOnly = false } = {}) {
+  static async removeUser(subjectId, userId, { regularUsersOnly = false } = {}, audit) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -247,17 +318,14 @@ class Subject {
         userId,
       ]);
 
-      await client.query(
-        `DELETE FROM user_groups ug
-         USING assignments a
-         WHERE ug.assignment_id = a.id AND a.subject_id = $1 AND ug.user_id = $2`,
-        [subjectId, userId]
-      );
+      const leftGroups = await removeFromSubjectGroups(client, subjectId, userId, ACTIONS.MEMBER_REMOVED);
 
       const result = await client.query('DELETE FROM user_subjects WHERE subject_id = $1 AND user_id = $2', [
         subjectId,
         userId,
       ]);
+      const removed = result.rowCount > 0 ? [{ action: ACTIONS.MEMBER_REMOVED, userId, subjectId }] : [];
+      await AuditLog.record(client, audit, [...removed, ...leftGroups]);
 
       await client.query('COMMIT');
       return result.rowCount > 0;
@@ -276,10 +344,11 @@ class Subject {
    *
    * @param {{regularUsersOnly?: boolean}} [options] true for subject managers,
    *   who may not suspend or re-enable staff.
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<boolean>} true if a membership row was updated.
    * @throws {Error} statusCode 403 when regularUsersOnly is set and the target is staff.
    */
-  static async setMemberEnabled(subjectId, userId, enabled, { regularUsersOnly = false } = {}) {
+  static async setMemberEnabled(subjectId, userId, enabled, { regularUsersOnly = false } = {}, audit) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -291,24 +360,21 @@ class Subject {
       // Same lock order as removeUser and UserGroup.assignUserToGroup, so a
       // placement racing a suspension cannot leave the suspended member holding
       // a group in this subject.
-      await client.query('SELECT 1 FROM user_subjects WHERE subject_id = $1 AND user_id = $2 FOR UPDATE', [
-        subjectId,
-        userId,
-      ]);
+      const before = await client.query(
+        'SELECT enabled FROM user_subjects WHERE subject_id = $1 AND user_id = $2 FOR UPDATE',
+        [subjectId, userId]
+      );
 
-      if (enabled === false) {
-        await client.query(
-          `DELETE FROM user_groups ug
-           USING assignments a
-           WHERE ug.assignment_id = a.id AND a.subject_id = $1 AND ug.user_id = $2`,
-          [subjectId, userId]
-        );
-      }
+      const leftGroups =
+        enabled === false ? await removeFromSubjectGroups(client, subjectId, userId, ACTIONS.MEMBER_SUSPENDED) : [];
 
       const result = await client.query(
         'UPDATE user_subjects SET enabled = $3 WHERE subject_id = $1 AND user_id = $2',
         [subjectId, userId, enabled]
       );
+      const changed = result.rowCount > 0 && before.rows[0].enabled !== enabled;
+      const action = enabled ? ACTIONS.MEMBER_ENABLED : ACTIONS.MEMBER_SUSPENDED;
+      await AuditLog.record(client, audit, [...(changed ? [{ action, userId, subjectId }] : []), ...leftGroups]);
 
       await client.query('COMMIT');
       return result.rowCount > 0;
@@ -367,17 +433,18 @@ class Subject {
    *
    * @param {string} subjectId
    * @param {string[]} userIds Empty array clears all managers.
+   * @param {import('./AuditLog').Audit} audit
    * @throws {Error} statusCode 404 when the subject is gone, 400 when a user does
    *   not exist or is not a subject manager.
    */
-  static async setManagers(subjectId, userIds) {
+  static async setManagers(subjectId, userIds, audit) {
     const ids = [...new Set(userIds)];
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
 
-      // Without this lock two replacements can both delete before either
-      // inserts, which leaves the union of both sets.
+      // Without this lock two replacements can both change the set at once,
+      // which leaves the union of both sets.
       const subject = await client.query('SELECT 1 FROM subjects WHERE id = $1 FOR UPDATE', [subjectId]);
       if (subject.rows.length === 0) {
         throw Object.assign(new Error('Subject not found'), { statusCode: 404 });
@@ -385,14 +452,21 @@ class Subject {
 
       await lockSubjectManagers(client, ids);
 
-      await client.query('DELETE FROM subject_managers WHERE subject_id = $1', [subjectId]);
-      if (ids.length > 0) {
-        await client.query(
-          `INSERT INTO subject_managers (subject_id, user_id)
-           SELECT $1, unnest($2::uuid[])`,
-          [subjectId, ids]
-        );
-      }
+      const removed = await client.query(
+        'DELETE FROM subject_managers WHERE subject_id = $1 AND user_id <> ALL($2::uuid[]) RETURNING user_id',
+        [subjectId, ids]
+      );
+      const added = await client.query(
+        `INSERT INTO subject_managers (subject_id, user_id)
+         SELECT $1, unnest($2::uuid[])
+         ON CONFLICT (user_id, subject_id) DO NOTHING
+         RETURNING user_id`,
+        [subjectId, ids]
+      );
+      await AuditLog.record(client, audit, [
+        ...removed.rows.map((r) => ({ action: ACTIONS.MANAGER_REMOVED, userId: r.user_id, subjectId })),
+        ...added.rows.map((r) => ({ action: ACTIONS.MANAGER_ADDED, userId: r.user_id, subjectId })),
+      ]);
 
       await client.query('COMMIT');
     } catch (err) {
@@ -408,10 +482,11 @@ class Subject {
    *
    * @param {string} userId
    * @param {string[]} subjectIds
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<number>} Number of manager rows actually inserted.
    * @throws {Error} statusCode 400 when the user is gone or is not a subject manager.
    */
-  static async addManagedSubjects(userId, subjectIds) {
+  static async addManagedSubjects(userId, subjectIds, audit) {
     if (!subjectIds || subjectIds.length === 0) {
       return 0;
     }
@@ -424,8 +499,14 @@ class Subject {
       const result = await client.query(
         `INSERT INTO subject_managers (user_id, subject_id)
          SELECT $1, id FROM unnest($2::uuid[]) AS id ORDER BY id
-         ON CONFLICT (user_id, subject_id) DO NOTHING`,
+         ON CONFLICT (user_id, subject_id) DO NOTHING
+         RETURNING subject_id`,
         [userId, subjectIds]
+      );
+      await AuditLog.record(
+        client,
+        audit,
+        result.rows.map((r) => ({ action: ACTIONS.MANAGER_ADDED, userId, subjectId: r.subject_id }))
       );
       await client.query('COMMIT');
       return result.rowCount;

@@ -260,7 +260,7 @@ describe('Subjects Routes', () => {
 
     it('rejects invalid body', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/subjects_post']({ body: {} }, mockReply);
+      await handlers['/subjects_post']({ user: { id: ADMIN_ID, role: 'admin' }, body: {} }, mockReply);
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: expect.any(String) });
       expect(Subject.create).not.toHaveBeenCalled();
@@ -269,7 +269,10 @@ describe('Subjects Routes', () => {
     it('rejects duplicate subject name', async () => {
       const { handlers, mockReply } = setup();
       Subject.findByName.mockResolvedValue({ id: SUBJECT_ID, name: 'COMP10001' });
-      await handlers['/subjects_post']({ body: { name: 'COMP10001' } }, mockReply);
+      await handlers['/subjects_post'](
+        { user: { id: ADMIN_ID, role: 'admin' }, body: { name: 'COMP10001' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(409);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'A subject with this name already exists' });
       expect(Subject.create).not.toHaveBeenCalled();
@@ -280,8 +283,11 @@ describe('Subjects Routes', () => {
       Subject.findByName.mockResolvedValue(null);
       const created = { id: SUBJECT_ID, name: 'COMP10001' };
       Subject.create.mockResolvedValue(created);
-      await handlers['/subjects_post']({ body: { name: 'COMP10001' } }, mockReply);
-      expect(Subject.create).toHaveBeenCalledWith('COMP10001');
+      await handlers['/subjects_post'](
+        { user: { id: ADMIN_ID, role: 'admin' }, body: { name: 'COMP10001' } },
+        mockReply
+      );
+      expect(Subject.create).toHaveBeenCalledWith('COMP10001', { actorId: ADMIN_ID });
       expect(mockReply.code).toHaveBeenCalledWith(201);
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Subject created successfully', subject: created });
     });
@@ -291,7 +297,10 @@ describe('Subjects Routes', () => {
       Subject.findByName.mockResolvedValue(null);
       Subject.create.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
-      await handlers['/subjects_post']({ body: { name: 'COMP10001' } }, mockReply);
+      await handlers['/subjects_post'](
+        { user: { id: ADMIN_ID, role: 'admin' }, body: { name: 'COMP10001' } },
+        mockReply
+      );
       expect(mockLogger.error).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(500);
     });
@@ -314,14 +323,20 @@ describe('Subjects Routes', () => {
 
     it('returns 400 for invalid UUID', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/subjects/:id_put']({ params: { id: 'bad' }, body: { name: 'X' } }, mockReply);
+      await handlers['/subjects/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: 'bad' }, body: { name: 'X' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid subject ID' });
     });
 
     it('rejects invalid body', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/subjects/:id_put']({ params: { id: SUBJECT_ID }, body: { name: '' } }, mockReply);
+      await handlers['/subjects/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { name: '' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: expect.any(String) });
     });
@@ -329,7 +344,10 @@ describe('Subjects Routes', () => {
     it('returns 404 when subject not found', async () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue(null);
-      await handlers['/subjects/:id_put']({ params: { id: SUBJECT_ID }, body: { name: 'New' } }, mockReply);
+      await handlers['/subjects/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { name: 'New' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(404);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Subject not found' });
     });
@@ -338,7 +356,10 @@ describe('Subjects Routes', () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID, name: 'Old' });
       Subject.findByName.mockResolvedValue({ id: SUBJECT_ID_2, name: 'New' });
-      await handlers['/subjects/:id_put']({ params: { id: SUBJECT_ID }, body: { name: 'New' } }, mockReply);
+      await handlers['/subjects/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { name: 'New' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(409);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'A subject with this name already exists' });
       expect(Subject.update).not.toHaveBeenCalled();
@@ -350,8 +371,11 @@ describe('Subjects Routes', () => {
       Subject.findByName.mockResolvedValue({ id: SUBJECT_ID, name: 'old name' });
       const updated = { id: SUBJECT_ID, name: 'Old Name' };
       Subject.update.mockResolvedValue(updated);
-      await handlers['/subjects/:id_put']({ params: { id: SUBJECT_ID }, body: { name: 'Old Name' } }, mockReply);
-      expect(Subject.update).toHaveBeenCalledWith(SUBJECT_ID, { name: 'Old Name' });
+      await handlers['/subjects/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { name: 'Old Name' } },
+        mockReply
+      );
+      expect(Subject.update).toHaveBeenCalledWith(SUBJECT_ID, { name: 'Old Name' }, { actorId: ADMIN_ID });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Subject updated successfully', subject: updated });
     });
 
@@ -361,8 +385,11 @@ describe('Subjects Routes', () => {
       Subject.findByName.mockResolvedValue(null);
       const updated = { id: SUBJECT_ID, name: 'New' };
       Subject.update.mockResolvedValue(updated);
-      await handlers['/subjects/:id_put']({ params: { id: SUBJECT_ID }, body: { name: 'New' } }, mockReply);
-      expect(Subject.update).toHaveBeenCalledWith(SUBJECT_ID, { name: 'New' });
+      await handlers['/subjects/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { name: 'New' } },
+        mockReply
+      );
+      expect(Subject.update).toHaveBeenCalledWith(SUBJECT_ID, { name: 'New' }, { actorId: ADMIN_ID });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Subject updated successfully', subject: updated });
     });
 
@@ -370,7 +397,10 @@ describe('Subjects Routes', () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
-      await handlers['/subjects/:id_put']({ params: { id: SUBJECT_ID }, body: { name: 'New' } }, mockReply);
+      await handlers['/subjects/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { name: 'New' } },
+        mockReply
+      );
       expect(mockLogger.error).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(500);
     });
@@ -393,7 +423,10 @@ describe('Subjects Routes', () => {
 
     it('returns 400 for invalid UUID', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/subjects/:id_delete']({ params: { id: 'bad' } }, mockReply);
+      await handlers['/subjects/:id_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: 'bad' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid subject ID' });
     });
@@ -401,7 +434,10 @@ describe('Subjects Routes', () => {
     it('returns 404 when subject not found', async () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue(null);
-      await handlers['/subjects/:id_delete']({ params: { id: SUBJECT_ID } }, mockReply);
+      await handlers['/subjects/:id_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(404);
       expect(Subject.delete).not.toHaveBeenCalled();
     });
@@ -410,8 +446,11 @@ describe('Subjects Routes', () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID, name: 'S' });
       Subject.delete.mockResolvedValue({ id: SUBJECT_ID });
-      await handlers['/subjects/:id_delete']({ params: { id: SUBJECT_ID } }, mockReply);
-      expect(Subject.delete).toHaveBeenCalledWith(SUBJECT_ID);
+      await handlers['/subjects/:id_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID } },
+        mockReply
+      );
+      expect(Subject.delete).toHaveBeenCalledWith(SUBJECT_ID, { actorId: ADMIN_ID });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Subject deleted successfully' });
     });
 
@@ -420,7 +459,10 @@ describe('Subjects Routes', () => {
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID, name: 'S' });
       Subject.delete.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
-      await handlers['/subjects/:id_delete']({ params: { id: SUBJECT_ID } }, mockReply);
+      await handlers['/subjects/:id_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID } },
+        mockReply
+      );
       expect(mockLogger.error).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(500);
     });
@@ -559,14 +601,20 @@ describe('Subjects Routes', () => {
 
     it('returns 400 for invalid UUID', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/subjects/:id/users_post']({ params: { id: 'bad' }, body: { userIds: [USER_ID] } }, mockReply);
+      await handlers['/subjects/:id/users_post'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: 'bad' }, body: { userIds: [USER_ID] } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid subject ID' });
     });
 
     it('rejects invalid body (empty userIds)', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/subjects/:id/users_post']({ params: { id: SUBJECT_ID }, body: { userIds: [] } }, mockReply);
+      await handlers['/subjects/:id/users_post'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { userIds: [] } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: expect.any(String) });
       expect(Subject.addUsers).not.toHaveBeenCalled();
@@ -605,7 +653,7 @@ describe('Subjects Routes', () => {
         { user: ADMIN, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID, USER_ID_2] } },
         mockReply
       );
-      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, [USER_ID, USER_ID_2]);
+      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, [USER_ID, USER_ID_2], { actorId: ADMIN_ID });
       expect(mockReply.send).toHaveBeenCalledWith({
         message: '2 users added to subject.',
         added: 2,
@@ -774,7 +822,13 @@ describe('Subjects Routes', () => {
         },
         mockReply
       );
-      expect(Subject.setMemberEnabled).toHaveBeenCalledWith(SUBJECT_ID, USER_ID, false, { regularUsersOnly: true });
+      expect(Subject.setMemberEnabled).toHaveBeenCalledWith(
+        SUBJECT_ID,
+        USER_ID,
+        false,
+        { regularUsersOnly: true },
+        { actorId: USER_ID_2 }
+      );
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Member suspended', membershipEnabled: false });
     });
 
@@ -790,7 +844,13 @@ describe('Subjects Routes', () => {
         },
         mockReply
       );
-      expect(Subject.setMemberEnabled).toHaveBeenCalledWith(SUBJECT_ID, USER_ID, true, { regularUsersOnly: false });
+      expect(Subject.setMemberEnabled).toHaveBeenCalledWith(
+        SUBJECT_ID,
+        USER_ID,
+        true,
+        { regularUsersOnly: false },
+        { actorId: ADMIN_ID }
+      );
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Member enabled', membershipEnabled: true });
     });
 
@@ -829,14 +889,20 @@ describe('Subjects Routes', () => {
 
     it('returns 400 for invalid subject UUID', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/subjects/:id/users/:userId_delete']({ params: { id: 'bad', userId: USER_ID } }, mockReply);
+      await handlers['/subjects/:id/users/:userId_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: 'bad', userId: USER_ID } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid subject ID' });
     });
 
     it('returns 400 for invalid user UUID', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/subjects/:id/users/:userId_delete']({ params: { id: SUBJECT_ID, userId: 'bad' } }, mockReply);
+      await handlers['/subjects/:id/users/:userId_delete'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID, userId: 'bad' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid user ID' });
     });
@@ -872,7 +938,12 @@ describe('Subjects Routes', () => {
         { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID, userId: USER_ID } },
         mockReply
       );
-      expect(Subject.removeUser).toHaveBeenCalledWith(SUBJECT_ID, USER_ID, { regularUsersOnly: false });
+      expect(Subject.removeUser).toHaveBeenCalledWith(
+        SUBJECT_ID,
+        USER_ID,
+        { regularUsersOnly: false },
+        { actorId: ADMIN_ID }
+      );
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'User removed from subject' });
     });
 
@@ -955,7 +1026,10 @@ describe('Subjects Routes', () => {
 
     it('returns 400 for invalid UUID', async () => {
       const { handlers, mockReply } = setup();
-      await handlers['/subjects/:id/managers_put']({ params: { id: 'bad' }, body: { userIds: [] } }, mockReply);
+      await handlers['/subjects/:id/managers_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: 'bad' }, body: { userIds: [] } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid subject ID' });
     });
@@ -963,7 +1037,7 @@ describe('Subjects Routes', () => {
     it('rejects invalid body', async () => {
       const { handlers, mockReply } = setup();
       await handlers['/subjects/:id/managers_put'](
-        { params: { id: SUBJECT_ID }, body: { userIds: 'not-an-array' } },
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { userIds: 'not-an-array' } },
         mockReply
       );
       expect(mockReply.code).toHaveBeenCalledWith(400);
@@ -978,7 +1052,7 @@ describe('Subjects Routes', () => {
       const { handlers, mockReply } = setup();
       Subject.setManagers.mockRejectedValue(Object.assign(new Error(message), { statusCode }));
       await handlers['/subjects/:id/managers_put'](
-        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
         mockReply
       );
       expect(mockReply.code).toHaveBeenCalledWith(statusCode);
@@ -991,10 +1065,10 @@ describe('Subjects Routes', () => {
       const managers = [{ id: USER_ID, username: 'am1' }];
       Subject.getManagers.mockResolvedValue(managers);
       await handlers['/subjects/:id/managers_put'](
-        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
         mockReply
       );
-      expect(Subject.setManagers).toHaveBeenCalledWith(SUBJECT_ID, [USER_ID]);
+      expect(Subject.setManagers).toHaveBeenCalledWith(SUBJECT_ID, [USER_ID], { actorId: ADMIN_ID });
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'Subject managers updated successfully',
         managers,
@@ -1006,7 +1080,7 @@ describe('Subjects Routes', () => {
       Subject.setManagers.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
       await handlers['/subjects/:id/managers_put'](
-        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
         mockReply
       );
       expect(mockLogger.error).toHaveBeenCalled();
