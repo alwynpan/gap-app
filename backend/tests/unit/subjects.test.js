@@ -36,6 +36,8 @@ describe('Subjects Routes', () => {
     delete: jest.fn(),
     checkRole: jest.fn().mockResolvedValue(options.checkRoleResult ?? true),
     requireAdmin: jest.fn().mockResolvedValue(options.requireAdminResult ?? true),
+    requireSubjectManager: jest.fn().mockResolvedValue(options.requireSubjectManagerResult ?? true),
+    assertManagesSubject: jest.fn().mockResolvedValue(options.assertManagesResult ?? true),
   });
 
   const captureHandlers = (mockFastify) => {
@@ -89,7 +91,7 @@ describe('Subjects Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ subjects: rows });
     });
 
-    it('filters subjects for assignment_manager to managed union member subjects', async () => {
+    it('filters subjects for subject_manager to managed union member subjects', async () => {
       const { handlers, mockReply } = setup();
       const rows = [
         { id: SUBJECT_ID, name: 'Managed' },
@@ -97,12 +99,10 @@ describe('Subjects Routes', () => {
         { id: '30000000-0000-4000-8000-000000000003', name: 'Other' },
       ];
       Subject.findAll.mockResolvedValue(rows);
-      Assignment.findManagedBy.mockResolvedValue([
-        { id: '40000000-0000-4000-8000-000000000001', subject_id: SUBJECT_ID },
-      ]);
+      Subject.findManagedBy.mockResolvedValue([{ id: SUBJECT_ID, name: 'Managed' }]);
       Subject.findForUser.mockResolvedValue([{ id: SUBJECT_ID_2, name: 'Member' }]);
-      await handlers['/subjects_get']({ user: { id: USER_ID, role: 'assignment_manager' } }, mockReply);
-      expect(Assignment.findManagedBy).toHaveBeenCalledWith(USER_ID);
+      await handlers['/subjects_get']({ user: { id: USER_ID, role: 'subject_manager' } }, mockReply);
+      expect(Subject.findManagedBy).toHaveBeenCalledWith(USER_ID);
       expect(Subject.findForUser).toHaveBeenCalledWith(USER_ID);
       expect(mockReply.send).toHaveBeenCalledWith({
         subjects: [
@@ -122,7 +122,7 @@ describe('Subjects Routes', () => {
       Subject.findForUser.mockResolvedValue([{ id: SUBJECT_ID, name: 'Mine' }]);
       await handlers['/subjects_get']({ user: { id: USER_ID, role: 'user' } }, mockReply);
       expect(Subject.findForUser).toHaveBeenCalledWith(USER_ID);
-      expect(Assignment.findManagedBy).not.toHaveBeenCalled();
+      expect(Subject.findManagedBy).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({ subjects: [{ id: SUBJECT_ID, name: 'Mine' }] });
     });
 
@@ -175,16 +175,16 @@ describe('Subjects Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(403);
     });
 
-    it('returns 403 for assignment_manager who neither is member nor manages in subject', async () => {
+    it('returns 403 for subject_manager who neither belongs to nor manages the subject', async () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID, name: 'S' });
       Subject.isMember.mockResolvedValue(false);
-      Assignment.managesAnyInSubject.mockResolvedValue(false);
+      Subject.isManager.mockResolvedValue(false);
       await handlers['/subjects/:id_get'](
-        { user: { id: USER_ID, role: 'assignment_manager' }, params: { id: SUBJECT_ID } },
+        { user: { id: USER_ID, role: 'subject_manager' }, params: { id: SUBJECT_ID } },
         mockReply
       );
-      expect(Assignment.managesAnyInSubject).toHaveBeenCalledWith(USER_ID, SUBJECT_ID);
+      expect(Subject.isManager).toHaveBeenCalledWith(SUBJECT_ID, USER_ID);
       expect(mockReply.code).toHaveBeenCalledWith(403);
     });
 
@@ -203,15 +203,15 @@ describe('Subjects Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ subject, assignments });
     });
 
-    it('allows assignment_manager who manages an assignment in the subject', async () => {
+    it('allows subject_manager who manages the subject', async () => {
       const { handlers, mockReply } = setup();
       const subject = { id: SUBJECT_ID, name: 'S' };
       Subject.findById.mockResolvedValue(subject);
       Subject.isMember.mockResolvedValue(false);
-      Assignment.managesAnyInSubject.mockResolvedValue(true);
+      Subject.isManager.mockResolvedValue(true);
       Assignment.findAll.mockResolvedValue([]);
       await handlers['/subjects/:id_get'](
-        { user: { id: USER_ID, role: 'assignment_manager' }, params: { id: SUBJECT_ID } },
+        { user: { id: USER_ID, role: 'subject_manager' }, params: { id: SUBJECT_ID } },
         mockReply
       );
       expect(mockReply.send).toHaveBeenCalledWith({ subject, assignments: [] });
@@ -253,7 +253,7 @@ describe('Subjects Routes', () => {
 
     it('returns reply when requireAdmin fails in preHandler', async () => {
       const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
-      const request = { user: { id: USER_ID, role: 'assignment_manager' } };
+      const request = { user: { id: USER_ID, role: 'subject_manager' } };
       const result = await handlers['/subjects_post_pre'](request, mockReply);
       expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
@@ -386,7 +386,7 @@ describe('Subjects Routes', () => {
 
     it('returns reply when requireAdmin fails in preHandler', async () => {
       const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
-      const request = { user: { id: USER_ID, role: 'assignment_manager' } };
+      const request = { user: { id: USER_ID, role: 'subject_manager' } };
       const result = await handlers['/subjects/:id_delete_pre'](request, mockReply);
       expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
@@ -454,32 +454,19 @@ describe('Subjects Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(404);
     });
 
-    it('returns 403 for plain user', async () => {
-      const { handlers, mockReply } = setup();
+    it('returns no members when the caller does not manage the subject', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ assertManagesResult: false });
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
-      await handlers['/subjects/:id/users_get'](
-        { user: { id: USER_ID, role: 'user' }, params: { id: SUBJECT_ID } },
-        mockReply
-      );
-      expect(mockReply.code).toHaveBeenCalledWith(403);
+      const request = { user: { id: USER_ID, role: 'subject_manager' }, params: { id: SUBJECT_ID } };
+      const result = await handlers['/subjects/:id/users_get'](request, mockReply);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, mockReply, SUBJECT_ID);
+      expect(result).toBe(mockReply);
       expect(Subject.getMembers).not.toHaveBeenCalled();
     });
 
-    it('returns 403 for assignment_manager not managing in subject', async () => {
+    it("returns members enriched with this subject's memberships for managing subject_manager", async () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
-      Assignment.managesAnyInSubject.mockResolvedValue(false);
-      await handlers['/subjects/:id/users_get'](
-        { user: { id: USER_ID, role: 'assignment_manager' }, params: { id: SUBJECT_ID } },
-        mockReply
-      );
-      expect(mockReply.code).toHaveBeenCalledWith(403);
-    });
-
-    it("returns members enriched with this subject's memberships for managing assignment_manager", async () => {
-      const { handlers, mockReply } = setup();
-      Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
-      Assignment.managesAnyInSubject.mockResolvedValue(true);
       const users = [{ id: USER_ID, username: 'u1' }];
       Subject.getMembers.mockResolvedValue(users);
       UserGroup.findMembershipsForUsers.mockResolvedValue([
@@ -502,7 +489,7 @@ describe('Subjects Routes', () => {
         },
       ]);
       await handlers['/subjects/:id/users_get'](
-        { user: { id: USER_ID_2, role: 'assignment_manager' }, params: { id: SUBJECT_ID } },
+        { user: { id: USER_ID_2, role: 'subject_manager' }, params: { id: SUBJECT_ID } },
         mockReply
       );
       expect(Subject.getMembers).toHaveBeenCalledWith(SUBJECT_ID);
@@ -563,11 +550,11 @@ describe('Subjects Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('lets only admins and assignment managers through the preHandler', async () => {
-      const { mockFastify, handlers, mockReply } = setup({ checkRoleResult: false });
+    it('lets only admins and subject managers through the preHandler', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ requireSubjectManagerResult: false });
       const request = { user: { id: USER_ID, role: 'user' } };
       const result = await handlers['/subjects/:id/users_post_pre'](request, mockReply);
-      expect(mockFastify.checkRole).toHaveBeenCalledWith(request, mockReply, ['admin', 'assignment_manager']);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
     });
 
@@ -709,33 +696,16 @@ describe('Subjects Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid user ID' });
     });
 
-    it('returns 403 for plain user', async () => {
-      const { handlers, mockReply } = setup();
-      await handlers['/subjects/:id/users/:userId_put'](
-        {
-          user: { id: USER_ID_2, role: 'user' },
-          params: { id: SUBJECT_ID, userId: USER_ID },
-          body: { enabled: false },
-        },
-        mockReply
-      );
-      expect(mockReply.code).toHaveBeenCalledWith(403);
-      expect(Subject.setMemberEnabled).not.toHaveBeenCalled();
-    });
-
-    it('returns 403 for assignment_manager not managing in subject', async () => {
-      const { handlers, mockReply } = setup();
-      Assignment.managesAnyInSubject.mockResolvedValue(false);
-      await handlers['/subjects/:id/users/:userId_put'](
-        {
-          user: { id: USER_ID_2, role: 'assignment_manager' },
-          params: { id: SUBJECT_ID, userId: USER_ID },
-          body: { enabled: false },
-        },
-        mockReply
-      );
-      expect(Assignment.managesAnyInSubject).toHaveBeenCalledWith(USER_ID_2, SUBJECT_ID);
-      expect(mockReply.code).toHaveBeenCalledWith(403);
+    it('changes nothing when the caller does not manage the subject', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ assertManagesResult: false });
+      const request = {
+        user: { id: USER_ID_2, role: 'subject_manager' },
+        params: { id: SUBJECT_ID, userId: USER_ID },
+        body: { enabled: false },
+      };
+      const result = await handlers['/subjects/:id/users/:userId_put'](request, mockReply);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, mockReply, SUBJECT_ID);
+      expect(result).toBe(mockReply);
       expect(Subject.setMemberEnabled).not.toHaveBeenCalled();
     });
 
@@ -793,14 +763,13 @@ describe('Subjects Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'User is not a member of this subject' });
     });
 
-    it('managing assignment_manager can suspend a member', async () => {
+    it('managing subject_manager can suspend a member', async () => {
       const { handlers, mockReply } = setup();
-      Assignment.managesAnyInSubject.mockResolvedValue(true);
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
       Subject.setMemberEnabled.mockResolvedValue(true);
       await handlers['/subjects/:id/users/:userId_put'](
         {
-          user: { id: USER_ID_2, role: 'assignment_manager' },
+          user: { id: USER_ID_2, role: 'subject_manager' },
           params: { id: SUBJECT_ID, userId: USER_ID },
           body: { enabled: false },
         },
@@ -822,7 +791,6 @@ describe('Subjects Routes', () => {
         },
         mockReply
       );
-      expect(Assignment.managesAnyInSubject).not.toHaveBeenCalled();
       expect(Subject.setMemberEnabled).toHaveBeenCalledWith(SUBJECT_ID, USER_ID, true, { regularUsersOnly: false });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Member enabled', membershipEnabled: true });
     });
@@ -854,7 +822,7 @@ describe('Subjects Routes', () => {
 
     it('returns reply when requireAdmin fails in preHandler', async () => {
       const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
-      const request = { user: { id: USER_ID, role: 'assignment_manager' } };
+      const request = { user: { id: USER_ID, role: 'subject_manager' } };
       const result = await handlers['/subjects/:id/users/:userId_delete_pre'](request, mockReply);
       expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
@@ -906,6 +874,130 @@ describe('Subjects Routes', () => {
       Subject.removeUser.mockRejectedValue(new Error('Database error'));
       const { logger: mockLogger } = require('../../src/utils/logger');
       await handlers['/subjects/:id/users/:userId_delete']({ params: { id: SUBJECT_ID, userId: USER_ID } }, mockReply);
+      expect(mockLogger.error).toHaveBeenCalled();
+      expect(mockReply.code).toHaveBeenCalledWith(500);
+    });
+  });
+
+  describe('GET /subjects/:id/managers', () => {
+    it('rejects unauthenticated request in preHandler', async () => {
+      const { handlers, mockReply } = setup();
+      await handlers['/subjects/:id/managers_get_pre']({ user: null }, mockReply);
+      expect(mockReply.code).toHaveBeenCalledWith(401);
+    });
+
+    it('returns reply when requireAdmin fails in preHandler', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
+      const request = { user: { id: USER_ID, role: 'subject_manager' } };
+      const result = await handlers['/subjects/:id/managers_get_pre'](request, mockReply);
+      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
+      expect(result).toBe(mockReply);
+    });
+
+    it('returns 400 for invalid UUID', async () => {
+      const { handlers, mockReply } = setup();
+      await handlers['/subjects/:id/managers_get']({ params: { id: 'bad' } }, mockReply);
+      expect(mockReply.code).toHaveBeenCalledWith(400);
+    });
+
+    it('returns 404 when subject not found', async () => {
+      const { handlers, mockReply } = setup();
+      Subject.findById.mockResolvedValue(null);
+      await handlers['/subjects/:id/managers_get']({ params: { id: SUBJECT_ID } }, mockReply);
+      expect(mockReply.code).toHaveBeenCalledWith(404);
+    });
+
+    it('returns managers successfully', async () => {
+      const { handlers, mockReply } = setup();
+      Subject.findById.mockResolvedValue({ id: SUBJECT_ID });
+      const managers = [{ id: USER_ID, username: 'am1' }];
+      Subject.getManagers.mockResolvedValue(managers);
+      await handlers['/subjects/:id/managers_get']({ params: { id: SUBJECT_ID } }, mockReply);
+      expect(Subject.getManagers).toHaveBeenCalledWith(SUBJECT_ID);
+      expect(mockReply.send).toHaveBeenCalledWith({ managers });
+    });
+
+    it('handles error when fetching managers', async () => {
+      const { handlers, mockReply } = setup();
+      Subject.findById.mockRejectedValue(new Error('Database error'));
+      const { logger: mockLogger } = require('../../src/utils/logger');
+      await handlers['/subjects/:id/managers_get']({ params: { id: SUBJECT_ID } }, mockReply);
+      expect(mockLogger.error).toHaveBeenCalled();
+      expect(mockReply.code).toHaveBeenCalledWith(500);
+    });
+  });
+
+  describe('PUT /subjects/:id/managers', () => {
+    it('rejects unauthenticated request in preHandler', async () => {
+      const { handlers, mockReply } = setup();
+      await handlers['/subjects/:id/managers_put_pre']({ user: null }, mockReply);
+      expect(mockReply.code).toHaveBeenCalledWith(401);
+    });
+
+    it('returns reply when requireAdmin fails in preHandler', async () => {
+      const { mockFastify, handlers, mockReply } = setup({ requireAdminResult: false });
+      const request = { user: { id: USER_ID, role: 'subject_manager' } };
+      const result = await handlers['/subjects/:id/managers_put_pre'](request, mockReply);
+      expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
+      expect(result).toBe(mockReply);
+    });
+
+    it('returns 400 for invalid UUID', async () => {
+      const { handlers, mockReply } = setup();
+      await handlers['/subjects/:id/managers_put']({ params: { id: 'bad' }, body: { userIds: [] } }, mockReply);
+      expect(mockReply.code).toHaveBeenCalledWith(400);
+      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Invalid subject ID' });
+    });
+
+    it('rejects invalid body', async () => {
+      const { handlers, mockReply } = setup();
+      await handlers['/subjects/:id/managers_put'](
+        { params: { id: SUBJECT_ID }, body: { userIds: 'not-an-array' } },
+        mockReply
+      );
+      expect(mockReply.code).toHaveBeenCalledWith(400);
+      expect(Subject.setManagers).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [404, 'Subject not found'],
+      [400, 'One or more users do not exist'],
+      [400, 'All managers must have the subject manager role'],
+    ])('passes on the model refusal: %i %s', async (statusCode, message) => {
+      const { handlers, mockReply } = setup();
+      Subject.setManagers.mockRejectedValue(Object.assign(new Error(message), { statusCode }));
+      await handlers['/subjects/:id/managers_put'](
+        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
+        mockReply
+      );
+      expect(mockReply.code).toHaveBeenCalledWith(statusCode);
+      expect(mockReply.send).toHaveBeenCalledWith({ error: message });
+    });
+
+    it('sets managers successfully', async () => {
+      const { handlers, mockReply } = setup();
+      Subject.setManagers.mockResolvedValue();
+      const managers = [{ id: USER_ID, username: 'am1' }];
+      Subject.getManagers.mockResolvedValue(managers);
+      await handlers['/subjects/:id/managers_put'](
+        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
+        mockReply
+      );
+      expect(Subject.setManagers).toHaveBeenCalledWith(SUBJECT_ID, [USER_ID]);
+      expect(mockReply.send).toHaveBeenCalledWith({
+        message: 'Subject managers updated successfully',
+        managers,
+      });
+    });
+
+    it('handles error when setting managers', async () => {
+      const { handlers, mockReply } = setup();
+      Subject.setManagers.mockRejectedValue(new Error('Database error'));
+      const { logger: mockLogger } = require('../../src/utils/logger');
+      await handlers['/subjects/:id/managers_put'](
+        { params: { id: SUBJECT_ID }, body: { userIds: [USER_ID] } },
+        mockReply
+      );
       expect(mockLogger.error).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(500);
     });

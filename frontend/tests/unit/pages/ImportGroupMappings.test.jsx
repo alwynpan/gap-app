@@ -12,7 +12,7 @@ jest.mock('../../../src/context/AuthContext.jsx', () => ({
   useAuth: jest.fn(() => ({
     user: { id: 'u1', username: 'admin', role: 'admin' },
     isAdmin: true,
-    isAssignmentManager: true,
+    isSubjectManager: true,
   })),
 }));
 
@@ -180,11 +180,12 @@ describe('ImportGroupMappings page', () => {
       expect(await screen.findByText('Upload CSV File')).toBeInTheDocument();
     });
 
-    describe('for an assignment manager', () => {
+    describe('for a subject manager', () => {
       beforeEach(() => {
         useAuth.mockReturnValue({
           isAdmin: false,
-          user: { role: 'assignment_manager', managedAssignments: [{ id: 'asg-1', subject_id: 'sub-1' }] },
+          user: { role: 'subject_manager' },
+          managedSubjectIds: ['sub-1'],
         });
       });
 
@@ -192,17 +193,17 @@ describe('ImportGroupMappings page', () => {
         useAuth.mockReturnValue({ isAdmin: true, user: { role: 'admin' } });
       });
 
-      it('offers only managed assignments and the subjects that contain them', async () => {
+      it('offers only the subjects they manage, with every assignment in them', async () => {
         await renderPage('?subjectId=sub-1&assignmentId=asg-1');
         expect(await screen.findByRole('option', { name: 'Assignment One' })).toBeInTheDocument();
         expect(screen.getByLabelText('Assignment')).toHaveValue('asg-1');
-        expect(screen.queryByRole('option', { name: 'Assignment Two' })).not.toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'Assignment Two' })).toBeInTheDocument();
         expect(screen.getByRole('option', { name: 'Subject One' })).toBeInTheDocument();
         expect(screen.queryByRole('option', { name: 'Subject Two' })).not.toBeInTheDocument();
       });
 
-      it('ignores a link to an assignment they do not manage', async () => {
-        await renderPage('?subjectId=sub-1&assignmentId=asg-2');
+      it('ignores a link into a subject they do not manage', async () => {
+        await renderPage('?subjectId=sub-2&assignmentId=asg-1');
         expect(screen.getByLabelText('Assignment')).toHaveValue('');
         expect(screen.getByText(/select a subject and assignment to continue/i)).toBeInTheDocument();
       });
@@ -365,7 +366,7 @@ describe('ImportGroupMappings page', () => {
       await waitFor(() => expect(screen.getByText(/Group not found/i)).toBeInTheDocument());
       expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/\/assignments\/asg-1\/import-preview$/));
       // Preview data must come from the assignment-scoped endpoint only. The
-      // admin-only user list would 403 for an assignment manager, which used to
+      // admin-only user list would 403 for a subject manager, which used to
       // make this page unusable for them.
       const urls = api.get.mock.calls.map(([url]) => url);
       expect(urls.some((url) => /\/users$/.test(url))).toBe(false);
@@ -455,20 +456,20 @@ describe('ImportGroupMappings page', () => {
       await renderPage();
       uploadCsv(csvWithAdmin);
       await waitFor(() =>
-        expect(screen.getByText(/Admins and Assignment Managers cannot be assigned/i)).toBeInTheDocument()
+        expect(screen.getByText(/Admins and Subject Managers cannot be assigned/i)).toBeInTheDocument()
       );
     });
 
-    it('marks assignment_manager users as Skip with appropriate reason', async () => {
+    it('marks subject_manager users as Skip with appropriate reason', async () => {
       const csvWithAM = 'group name,email\nTeam Alpha,am@test.com';
       mockApiRoutes({
-        users: [{ id: 'am1', email: 'am@test.com', role_name: 'assignment_manager', group_id: null }],
+        users: [{ id: 'am1', email: 'am@test.com', role_name: 'subject_manager', group_id: null }],
         groups: mockGroups,
       });
       await renderPage();
       uploadCsv(csvWithAM);
       await waitFor(() =>
-        expect(screen.getByText(/Admins and Assignment Managers cannot be assigned/i)).toBeInTheDocument()
+        expect(screen.getByText(/Admins and Subject Managers cannot be assigned/i)).toBeInTheDocument()
       );
     });
 

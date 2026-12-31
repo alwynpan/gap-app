@@ -93,7 +93,7 @@ describe('Users page', () => {
     useAuth.mockReturnValue({
       user: { id: 'u0000000-0000-0000-0000-000000000099', username: 'admin', role: 'admin' },
       isAdmin: true,
-      isAssignmentManager: true,
+      isSubjectManager: true,
     });
   });
 
@@ -173,7 +173,7 @@ describe('Users page', () => {
     it('keeps admins and managers in the Administrators section', async () => {
       const users = [
         { ...initialUsers[0], id: 'u1', username: 'boss', role_name: 'admin', subjects: [] },
-        { ...initialUsers[0], id: 'u2', username: 'mgr', email: 'm@t.com', role_name: 'assignment_manager' },
+        { ...initialUsers[0], id: 'u2', username: 'mgr', email: 'm@t.com', role_name: 'subject_manager' },
       ];
       await renderPage({ users });
 
@@ -366,11 +366,11 @@ describe('Users page', () => {
       expect(api.put).not.toHaveBeenCalled();
     });
 
-    it('shows Assign Group for assignment managers', async () => {
+    it('shows Assign Group for subject managers', async () => {
       useAuth.mockReturnValue({
-        user: { id: 'u0000000-0000-0000-0000-000000000098', username: 'mgr', role: 'assignment_manager' },
+        user: { id: 'u0000000-0000-0000-0000-000000000098', username: 'mgr', role: 'subject_manager' },
         isAdmin: false,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
       await renderPage({ users: [memberUser] });
 
@@ -382,8 +382,8 @@ describe('Users page', () => {
       expect(screen.queryByRole('button', { name: /assign group/i })).not.toBeInTheDocument();
     });
 
-    it('hides Assign Group for assignment_manager-role rows', async () => {
-      await renderPage({ users: [{ ...initialUsers[0], role_name: 'assignment_manager' }] });
+    it('hides Assign Group for subject_manager-role rows', async () => {
+      await renderPage({ users: [{ ...initialUsers[0], role_name: 'subject_manager' }] });
       expect(screen.queryByRole('button', { name: /assign group/i })).not.toBeInTheDocument();
     });
 
@@ -391,7 +391,7 @@ describe('Users page', () => {
       useAuth.mockReturnValue({
         user: { id: 'u0000000-0000-0000-0000-000000000001', username: 'u1', role: 'user' },
         isAdmin: false,
-        isAssignmentManager: false,
+        isSubjectManager: false,
       });
       await renderPage({ users: [memberUser] });
 
@@ -407,17 +407,17 @@ describe('Users page', () => {
     };
 
     it('shows the Manage Subjects action for admins on user rows only', async () => {
-      const users = [enrolledUser, { ...initialUsers[0], id: 'u9', username: 'mgr', role_name: 'assignment_manager' }];
+      const users = [enrolledUser, { ...initialUsers[0], id: 'u9', username: 'mgr', role_name: 'subject_manager' }];
       await renderPage({ users });
 
       expect(screen.getAllByRole('button', { name: /manage subjects/i })).toHaveLength(1);
     });
 
-    it('hides the Manage Subjects action for assignment managers', async () => {
+    it('hides the Manage Subjects action for subject managers', async () => {
       useAuth.mockReturnValue({
-        user: { id: 'u0000000-0000-0000-0000-000000000098', username: 'mgr', role: 'assignment_manager' },
+        user: { id: 'u0000000-0000-0000-0000-000000000098', username: 'mgr', role: 'subject_manager' },
         isAdmin: false,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
       await renderPage({ users: [enrolledUser] });
 
@@ -509,11 +509,11 @@ describe('Users page', () => {
       expect(screen.getByRole('button', { name: /create user/i })).toBeInTheDocument();
     });
 
-    it('hides Create User button for assignment_manager', async () => {
+    it('hides Create User button for subject_manager', async () => {
       useAuth.mockReturnValue({
-        user: { username: 'manager', role: 'assignment_manager' },
+        user: { username: 'manager', role: 'subject_manager' },
         isAdmin: false,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
       await setupRenderedPage();
       expect(screen.queryByRole('button', { name: /create user/i })).not.toBeInTheDocument();
@@ -523,7 +523,7 @@ describe('Users page', () => {
       useAuth.mockReturnValue({
         user: { username: 'regularuser', role: 'user' },
         isAdmin: false,
-        isAssignmentManager: false,
+        isSubjectManager: false,
       });
       await setupRenderedPage();
       expect(screen.queryByRole('button', { name: /create user/i })).not.toBeInTheDocument();
@@ -582,7 +582,7 @@ describe('Users page', () => {
           })
         );
       });
-      expect(api.post.mock.calls[0][1]).not.toHaveProperty('assignmentIds');
+      expect(api.post.mock.calls[0][1]).not.toHaveProperty('managedSubjectIds');
       await waitFor(() => {
         expect(screen.getByText('User created successfully')).toBeInTheDocument();
         expect(screen.queryByText('Create New User')).not.toBeInTheDocument();
@@ -631,7 +631,7 @@ describe('Users page', () => {
       expect(banner.className).toContain('bg-yellow-50');
     });
 
-    it('creates an assignment manager with assignmentIds scope and no subjectIds', async () => {
+    it('creates a subject manager for the chosen subject without enrolling them', async () => {
       const user = userEvent.setup();
       await setupRenderedPage();
 
@@ -641,28 +641,27 @@ describe('Users page', () => {
       await fillRequiredFields(user);
       const roleSelect = screen
         .getAllByRole('combobox')
-        .find((el) => el.querySelector('option[value="assignment_manager"]') && !el.querySelector('option[value=""]'));
-      await user.selectOptions(roleSelect, 'assignment_manager');
+        .find((el) => el.querySelector('option[value="subject_manager"]') && !el.querySelector('option[value=""]'));
+      await user.selectOptions(roleSelect, 'subject_manager');
 
-      // AM cascade hides the group select
+      // Managers are not placed in a group or an assignment
       expect(screen.queryByLabelText('Group')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Assignment')).not.toBeInTheDocument();
 
-      await selectSubject(user);
-      await waitFor(() => expect(screen.getByRole('option', { name: 'Assignment 1' })).toBeInTheDocument());
-      await user.selectOptions(screen.getByLabelText('Assignment'), ASSIGNMENT_1.id);
+      await user.selectOptions(screen.getByLabelText(/subject to manage/i), SUBJECT_A.id);
       await user.click(screen.getByRole('button', { name: /^create$/i }));
 
       await waitFor(() => {
         expect(api.post).toHaveBeenCalledWith(
           expect.stringMatching(/\/users$/),
-          expect.objectContaining({ role: 'assignment_manager', assignmentIds: [ASSIGNMENT_1.id] })
+          expect.objectContaining({ role: 'subject_manager', managedSubjectIds: [SUBJECT_A.id] })
         );
       });
       expect(api.post.mock.calls[0][1]).not.toHaveProperty('subjectIds');
       expect(api.post.mock.calls[0][1]).not.toHaveProperty('groupId');
     });
 
-    it('creates an assignment manager without assignmentIds when no assignment is chosen', async () => {
+    it('creates a subject manager without managedSubjectIds when no subject is chosen', async () => {
       const user = userEvent.setup();
       await setupRenderedPage();
 
@@ -672,20 +671,20 @@ describe('Users page', () => {
       await fillRequiredFields(user);
       const roleSelect = screen
         .getAllByRole('combobox')
-        .find((el) => el.querySelector('option[value="assignment_manager"]') && !el.querySelector('option[value=""]'));
-      await user.selectOptions(roleSelect, 'assignment_manager');
+        .find((el) => el.querySelector('option[value="subject_manager"]') && !el.querySelector('option[value=""]'));
+      await user.selectOptions(roleSelect, 'subject_manager');
       await user.click(screen.getByRole('button', { name: /^create$/i }));
 
       await waitFor(() => {
         expect(api.post).toHaveBeenCalledWith(
           expect.stringMatching(/\/users$/),
-          expect.objectContaining({ role: 'assignment_manager' })
+          expect.objectContaining({ role: 'subject_manager' })
         );
       });
-      expect(api.post.mock.calls[0][1]).not.toHaveProperty('assignmentIds');
+      expect(api.post.mock.calls[0][1]).not.toHaveProperty('managedSubjectIds');
     });
 
-    it('resets the cascade when the role changes', async () => {
+    it('forgets the chosen subject when the role changes', async () => {
       const user = userEvent.setup();
       await setupRenderedPage();
 
@@ -695,10 +694,10 @@ describe('Users page', () => {
 
       const roleSelect = screen
         .getAllByRole('combobox')
-        .find((el) => el.querySelector('option[value="assignment_manager"]') && !el.querySelector('option[value=""]'));
-      await user.selectOptions(roleSelect, 'assignment_manager');
+        .find((el) => el.querySelector('option[value="subject_manager"]') && !el.querySelector('option[value=""]'));
+      await user.selectOptions(roleSelect, 'subject_manager');
 
-      expect(screen.getByLabelText('Subject')).toHaveValue('');
+      expect(screen.getByLabelText(/subject to manage/i)).toHaveValue('');
     });
 
     it('shows generic error when user creation fails with 409', async () => {
@@ -759,7 +758,7 @@ describe('Users page', () => {
         .getAllByRole('combobox')
         .find((el) => el.querySelector('option[value="user"]') && !el.querySelector('option[value=""]'));
       const options = Array.from(roleSelect.querySelectorAll('option')).map((o) => o.value);
-      expect(options).toEqual(['user', 'assignment_manager', 'admin']);
+      expect(options).toEqual(['user', 'subject_manager', 'admin']);
     });
 
     it('sends firstName, lastName and studentId when creating a user', async () => {
@@ -844,21 +843,21 @@ describe('Users page', () => {
   it('displays formatted role names instead of raw values', async () => {
     const usersWithRoles = [
       { ...initialUsers[0], id: 'u1', username: 'a1', email: 'a1@t.com', role_name: 'admin', role_id: 1 },
-      { ...initialUsers[0], id: 'u2', username: 'a2', email: 'a2@t.com', role_name: 'assignment_manager', role_id: 2 },
+      { ...initialUsers[0], id: 'u2', username: 'a2', email: 'a2@t.com', role_name: 'subject_manager', role_id: 2 },
       { ...initialUsers[0], id: 'u3', username: 'a3', email: 'a3@t.com', role_name: 'user', role_id: 3 },
     ];
 
     await renderPage({ users: usersWithRoles });
 
     expect(screen.getAllByText('Admin').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Assignment Manager').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Subject Manager').length).toBeGreaterThan(0);
 
     const roleBadges = document.querySelectorAll('span.rounded-full');
     const badgeTexts = Array.from(roleBadges).map((el) => el.textContent);
     expect(badgeTexts).not.toContain('admin');
-    expect(badgeTexts).not.toContain('assignment_manager');
+    expect(badgeTexts).not.toContain('subject_manager');
     expect(badgeTexts).toContain('Admin');
-    expect(badgeTexts).toContain('Assignment Manager');
+    expect(badgeTexts).toContain('Subject Manager');
     expect(badgeTexts).toContain('User');
   });
 
@@ -876,7 +875,7 @@ describe('Users page', () => {
       useAuth.mockReturnValue({
         user: { id: 'u0000000-0000-0000-0000-000000000001', username: 'u1', role: 'user' },
         isAdmin: false,
-        isAssignmentManager: false,
+        isSubjectManager: false,
       });
       await setupRenderedPage();
       expect(screen.queryByRole('button', { name: /edit user profile/i })).toBeInTheDocument();
@@ -886,7 +885,7 @@ describe('Users page', () => {
       useAuth.mockReturnValue({
         user: { id: 'u0000000-0000-0000-0000-000000000099', username: 'other', role: 'user' },
         isAdmin: false,
-        isAssignmentManager: false,
+        isSubjectManager: false,
       });
       await setupRenderedPage();
       expect(screen.queryByRole('button', { name: /edit user profile/i })).not.toBeInTheDocument();
@@ -1019,11 +1018,11 @@ describe('Users page', () => {
       expect(roleSelect).toBeTruthy();
     });
 
-    it('assignment manager sees neither the role nor the enabled field in edit modal', async () => {
+    it('subject manager sees neither the role nor the enabled field in edit modal', async () => {
       useAuth.mockReturnValue({
-        user: { id: 'u0000000-0000-0000-0000-000000000001', username: 'am1', role: 'assignment_manager' },
+        user: { id: 'u0000000-0000-0000-0000-000000000001', username: 'am1', role: 'subject_manager' },
         isAdmin: false,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
       const user = userEvent.setup();
       await setupRenderedPage();
@@ -1058,7 +1057,7 @@ describe('Users page', () => {
 
       const modal = screen.getByText('Edit User').closest('div');
       const roleSelect = within(modal).getByRole('combobox');
-      await user.selectOptions(roleSelect, 'assignment_manager');
+      await user.selectOptions(roleSelect, 'subject_manager');
 
       api.put.mockResolvedValue({});
 
@@ -1067,7 +1066,7 @@ describe('Users page', () => {
       await waitFor(() => {
         expect(api.put).toHaveBeenCalledWith(
           expect.stringMatching(/\/users\//),
-          expect.objectContaining({ role: 'assignment_manager' })
+          expect.objectContaining({ role: 'subject_manager' })
         );
       });
     });
@@ -1089,13 +1088,13 @@ describe('Users page', () => {
 
       const roleSelect = await openEditor(0);
       expect(screen.queryByText(warning)).not.toBeInTheDocument();
-      await user.selectOptions(roleSelect, 'assignment_manager');
+      await user.selectOptions(roleSelect, 'subject_manager');
       expect(screen.getByText(warning)).toBeInTheDocument();
       await user.selectOptions(roleSelect, 'user');
       expect(screen.queryByText(warning)).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: /cancel/i }));
 
-      await user.selectOptions(await openEditor(1), 'assignment_manager');
+      await user.selectOptions(await openEditor(1), 'subject_manager');
       expect(screen.queryByText(warning)).not.toBeInTheDocument();
     });
 
@@ -1281,7 +1280,7 @@ describe('Users page', () => {
       useAuth.mockReturnValue({
         user: { id: 'u0000000-0000-0000-0000-000000000099' },
         isAdmin: false,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
       await setupDeletePage();
       expect(screen.queryByRole('button', { name: /delete user/i })).not.toBeInTheDocument();

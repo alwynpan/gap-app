@@ -55,9 +55,9 @@ describe('Groups page (groups of one assignment)', () => {
       isAdmin: false,
       user: {
         username: 'am1',
-        role: 'assignment_manager',
-        managedAssignments: [{ id: ASSIGNMENT_ID, name: 'Assignment 1' }],
+        role: 'subject_manager',
       },
+      managedSubjectIds: [SUBJECT_ID],
     });
 
   const asNonManagingAM = () =>
@@ -65,12 +65,13 @@ describe('Groups page (groups of one assignment)', () => {
       isAdmin: false,
       user: {
         username: 'am2',
-        role: 'assignment_manager',
-        managedAssignments: [{ id: OTHER_ASSIGNMENT_ID, name: 'Other Assignment' }],
+        role: 'subject_manager',
       },
+      managedSubjectIds: ['99999999-9999-4999-8999-999999999999'],
     });
 
-  const asRegularUser = () => useAuth.mockReturnValue({ isAdmin: false, user: { username: 'stu', role: 'user' } });
+  const asRegularUser = () =>
+    useAuth.mockReturnValue({ isAdmin: false, user: { username: 'stu', role: 'user' }, managedSubjectIds: [] });
 
   /**
    * Route api.get calls by URL instead of queueing mockResolvedValueOnce —
@@ -786,7 +787,7 @@ describe('Groups page (groups of one assignment)', () => {
         id: 'u0000000-0000-0000-0000-000000000021',
         username: 'manageruser',
         email: 'mgr@test.com',
-        role_name: 'assignment_manager',
+        role_name: 'subject_manager',
       };
       const regularUser = {
         id: 'u0000000-0000-0000-0000-000000000022',
@@ -895,7 +896,7 @@ describe('Groups page (groups of one assignment)', () => {
 
   // ── Permission gating ──────────────────────────────────────────────────
   describe('Permission gating (canManage)', () => {
-    it('shows management controls for an AM who manages this assignment', async () => {
+    it('shows management controls for an SM who manages this assignment', async () => {
       asManagingAM();
       await setupPage();
 
@@ -908,7 +909,7 @@ describe('Groups page (groups of one assignment)', () => {
       expect(screen.getByRole('checkbox', { name: /select group a/i })).toBeInTheDocument();
     });
 
-    it('hides all management controls for an AM who does not manage this assignment', async () => {
+    it('hides all management controls for an SM who does not manage this assignment', async () => {
       asNonManagingAM();
       await setupPage();
 

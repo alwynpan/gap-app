@@ -12,19 +12,19 @@ const {
 } = require('../helpers/db');
 
 /**
- * Assignment manager user management happens on the subject detail page
- * (Members section) — /users is admin-only and redirects AMs to the dashboard.
+ * Subject manager user management happens on the subject detail page
+ * (Members section) — /users is admin-only and redirects SMs to the dashboard.
  */
-test.describe('Assignment Manager', () => {
+test.describe('Subject Manager', () => {
   let am;
   let subject;
   let assignment;
 
   test.beforeEach(async ({ page }) => {
     await cleanDatabase();
-    am = await createUser({ username: 'am1', email: 'am1@test.com', role: 'assignment_manager' });
-    ({ subject, assignment } = await createHierarchy({ subjectName: 'AM Subject', assignmentName: 'AM Assignment' }));
-    await assignManager(am.id, assignment.id);
+    am = await createUser({ username: 'am1', email: 'am1@test.com', role: 'subject_manager' });
+    ({ subject, assignment } = await createHierarchy({ subjectName: 'SM Subject', assignmentName: 'SM Assignment' }));
+    await assignManager(am.id, subject.id);
     await loginAs(page, 'am1');
   });
 
@@ -39,7 +39,7 @@ test.describe('Assignment Manager', () => {
     await expect(page).toHaveURL(/\/dashboard/);
   });
 
-  test('/groups redirects to /subjects for an assignment manager', async ({ page }) => {
+  test('/groups redirects to /subjects for a subject manager', async ({ page }) => {
     await page.goto('/groups');
     await expect(page).toHaveURL(/\/subjects/);
   });
@@ -54,7 +54,7 @@ test.describe('Assignment Manager', () => {
     await expect(page.getByText('Users enrolled in this subject')).toBeVisible();
     const row = page.locator('table tbody tr').filter({ hasText: 'targetuser' });
     await expect(row).toBeVisible();
-    // "+ Add Existing User" is admin-only — not offered to an AM
+    // "+ Add Existing User" is admin-only — not offered to an SM
     await expect(page.getByRole('button', { name: '+ Add Existing User' })).not.toBeVisible();
     await expect(page.getByRole('button', { name: '+ Create User' })).toBeVisible();
   });
@@ -134,8 +134,8 @@ test.describe('Assignment Manager', () => {
     await row.locator('button[aria-label="Assign Group"]').click();
 
     // Cascade: Subject → Assignment → Group
-    await page.getByLabel('Subject', { exact: true }).selectOption({ label: 'AM Subject' });
-    await page.getByLabel('Assignment', { exact: true }).selectOption({ label: 'AM Assignment' });
+    await page.getByLabel('Subject', { exact: true }).selectOption({ label: 'SM Subject' });
+    await page.getByLabel('Assignment', { exact: true }).selectOption({ label: 'SM Assignment' });
     await page.getByLabel('Group', { exact: true }).selectOption({ label: 'AssignGroup' });
     await page.getByRole('button', { name: 'Assign', exact: true }).click();
 

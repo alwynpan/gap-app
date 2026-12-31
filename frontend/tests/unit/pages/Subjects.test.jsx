@@ -30,7 +30,7 @@ const makeSubject = (overrides = {}) => ({
 describe('Subjects page', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    useAuth.mockReturnValue({ isAdmin: true, isAssignmentManager: true });
+    useAuth.mockReturnValue({ isAdmin: true, isSubjectManager: true });
   });
 
   afterEach(() => {
@@ -150,8 +150,8 @@ describe('Subjects page', () => {
       expect(screen.getByRole('button', { name: 'Delete Subject' })).toBeInTheDocument();
     });
 
-    it('hides create and delete controls for non-admin assignment managers', async () => {
-      useAuth.mockReturnValue({ isAdmin: false, isAssignmentManager: true });
+    it('hides create and delete controls for non-admin subject managers', async () => {
+      useAuth.mockReturnValue({ isAdmin: false, isSubjectManager: true });
       await setupPage();
       expect(screen.getByText('Mathematics')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /\+ create subject/i })).not.toBeInTheDocument();

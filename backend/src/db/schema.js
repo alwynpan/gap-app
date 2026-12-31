@@ -8,7 +8,7 @@
  * Hierarchy: subjects → assignments → groups.
  * Users enrol in subjects (user_subjects m2m); group membership is per
  * assignment (user_groups) with at most one group per (user, assignment).
- * Assignment managers are scoped via assignment_managers m2m.
+ * Subject managers are scoped via subject_managers m2m.
  *
  * NOTE: "a user may only be placed in a group of a subject they belong to"
  * is enforced in the application layer (UserGroup.assignUserToGroup
@@ -23,9 +23,9 @@ CREATE TABLE IF NOT EXISTS roles (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- A database holding BOTH the legacy 'team_manager' and the current
+-- A database holding BOTH the legacy 'team_manager' and the later
 -- 'assignment_manager' cannot be renamed by migration 001 — the rename collides
--- on roles_name_key. Fold the legacy row into the current one first, moving its
+-- on roles_name_key. Fold the older row into the later one first, moving its
 -- members across so they are not left pointing at a deleted role. Written
 -- type-agnostically because roles.id is INTEGER before migration 004.
 DO $$
@@ -47,12 +47,12 @@ END $$;
 INSERT INTO roles (name) VALUES ('admin'), ('user')
 ON CONFLICT (name) DO NOTHING;
 
--- 'assignment_manager' is withheld while a legacy 'team_manager' row is still
--- present: migration 001 renames that row to this name, and seeding it here
+-- 'subject_manager' is withheld while a row with an older name is still present:
+-- migrations 001 and 019 rename that row to this name, and seeding it here
 -- first makes the rename collide on roles_name_key (23505).
 INSERT INTO roles (name)
-SELECT 'assignment_manager'
-WHERE NOT EXISTS (SELECT 1 FROM roles WHERE name = 'team_manager')
+SELECT 'subject_manager'
+WHERE NOT EXISTS (SELECT 1 FROM roles WHERE name IN ('team_manager', 'assignment_manager'))
 ON CONFLICT (name) DO NOTHING;
 
 -- Create subjects table (top of the hierarchy)
@@ -122,14 +122,14 @@ BEGIN
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (user_id, subject_id)
     );
-    CREATE TABLE IF NOT EXISTS assignment_managers (
+    CREATE TABLE IF NOT EXISTS subject_managers (
       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      assignment_id UUID NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+      subject_id UUID NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (user_id, assignment_id)
+      PRIMARY KEY (user_id, subject_id)
     );
     CREATE INDEX IF NOT EXISTS idx_user_subjects_subject_id ON user_subjects(subject_id);
-    CREATE INDEX IF NOT EXISTS idx_assignment_managers_assignment_id ON assignment_managers(assignment_id);
+    CREATE INDEX IF NOT EXISTS idx_subject_managers_subject_id ON subject_managers(subject_id);
   END IF;
 END $$;
 

@@ -152,7 +152,7 @@ describe('Group Model', () => {
         '10000000-0000-4000-8000-000000000002',
       ]);
 
-      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('WHERE id = ANY($1)'), [
+      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('WHERE g.id = ANY($1)'), [
         ['10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002'],
       ]);
       expect(result).toEqual(mockGroups);

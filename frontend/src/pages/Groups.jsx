@@ -14,11 +14,11 @@ import Modal from '../components/Modal.jsx';
 
 function AssignmentGroups() {
   const { subjectId, assignmentId } = useParams();
-  const { isAdmin, user } = useAuth();
-  // Admins manage everything; AMs manage only the assignments listed on their profile.
-  const canManage = isAdmin || (user?.managedAssignments || []).some((a) => a.id === assignmentId);
+  const { isAdmin, managedSubjectIds } = useAuth();
 
   const [assignment, setAssignment] = useState(null);
+  // The assignment's own subject, not the one in the URL, decides who manages it.
+  const canManage = isAdmin || managedSubjectIds.includes(assignment?.subject_id);
   const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -631,7 +631,7 @@ function AssignmentGroups() {
                                       className={`shrink-0 px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
                                         member.role_name === 'admin'
                                           ? 'bg-red-100 text-red-800'
-                                          : member.role_name === 'assignment_manager'
+                                          : member.role_name === 'subject_manager'
                                             ? 'bg-blue-100 text-blue-800'
                                             : 'bg-green-100 text-green-800'
                                       }`}

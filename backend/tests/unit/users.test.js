@@ -52,10 +52,9 @@ describe('Users Routes', () => {
     post: jest.fn(),
     put: jest.fn(),
     delete: jest.fn(),
-    checkRole: jest.fn().mockResolvedValue(options.checkRoleResult ?? true),
     requireAdmin: jest.fn().mockResolvedValue(options.requireAdminResult ?? true),
-    requireAssignmentManager: jest.fn().mockResolvedValue(options.requireAssignmentManagerResult ?? true),
-    assertManagesAssignment: jest.fn().mockResolvedValue(options.assertManagesAssignmentResult ?? true),
+    requireSubjectManager: jest.fn().mockResolvedValue(options.requireSubjectManagerResult ?? true),
+    assertManagesSubject: jest.fn().mockResolvedValue(options.assertManagesSubjectResult ?? true),
   });
 
   const captureHandlers = (mockFastify) => {
@@ -90,13 +89,13 @@ describe('Users Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('rejects non-admin callers (assignment managers included) via requireAdmin', async () => {
+    it('rejects non-admin callers (subject managers included) via requireAdmin', async () => {
       const mockFastify = createMockFastify({ requireAdminResult: false });
       const handlers = captureHandlers(mockFastify);
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      const request = { user: { role: 'assignment_manager' } };
+      const request = { user: { role: 'subject_manager' } };
       const result = await handlers['/users_get_pre'](request, mockReply);
       expect(mockFastify.requireAdmin).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
@@ -249,37 +248,6 @@ describe('Users Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ users: [] });
     });
 
-    it('never sets managedBy — the route is admin-only since the AM authorization tightening', async () => {
-      const mockFastify = createMockFastify();
-      const handlers = captureHandlers(mockFastify);
-      User.findAll.mockResolvedValue([]);
-      const usersRoutes = require('../../src/routes/users');
-      usersRoutes(mockFastify, {});
-      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      // Even if a request with an AM role reached the handler, no scoping is applied
-      await handlers['/users_get'](
-        { user: { id: '00000000-0000-4000-8000-000000000042', role: 'assignment_manager' }, query: {} },
-        mockReply
-      );
-      const filters = User.findAll.mock.calls[0][0];
-      expect(filters.managedBy).toBeUndefined();
-    });
-
-    it('does not set managedBy for admin callers', async () => {
-      const mockFastify = createMockFastify();
-      const handlers = captureHandlers(mockFastify);
-      User.findAll.mockResolvedValue([]);
-      const usersRoutes = require('../../src/routes/users');
-      usersRoutes(mockFastify, {});
-      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_get'](
-        { user: { id: '00000000-0000-4000-8000-000000000099', role: 'admin' }, query: {} },
-        mockReply
-      );
-      const filters = User.findAll.mock.calls[0][0];
-      expect(filters.managedBy).toBeUndefined();
-    });
-
     it('rejects invalid status filter', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
@@ -360,16 +328,16 @@ describe('Users Routes', () => {
       expect(reply.code).not.toHaveBeenCalled();
     });
 
-    it('lets an assignment_manager view a user inside a subject they manage', async () => {
-      Assignment.managesAnySubjectOfUser.mockResolvedValue(true);
-      const reply = await runGetPreHandler({ id: SELF_ID, role: 'assignment_manager' });
-      expect(Assignment.managesAnySubjectOfUser).toHaveBeenCalledWith(SELF_ID, OTHER_ID);
+    it('lets a subject_manager view a user inside a subject they manage', async () => {
+      Subject.filterUsersManagedBy.mockResolvedValue(new Set([OTHER_ID]));
+      const reply = await runGetPreHandler({ id: SELF_ID, role: 'subject_manager' });
+      expect(Subject.filterUsersManagedBy).toHaveBeenCalledWith(SELF_ID, [OTHER_ID]);
       expect(reply.code).not.toHaveBeenCalled();
     });
 
-    it('forbids an assignment_manager from viewing an out-of-scope user', async () => {
-      Assignment.managesAnySubjectOfUser.mockResolvedValue(false);
-      const reply = await runGetPreHandler({ id: SELF_ID, role: 'assignment_manager' });
+    it('forbids a subject_manager from viewing an out-of-scope user', async () => {
+      Subject.filterUsersManagedBy.mockResolvedValue(new Set());
+      const reply = await runGetPreHandler({ id: SELF_ID, role: 'subject_manager' });
       expect(reply.code).toHaveBeenCalledWith(403);
       expect(reply.send).toHaveBeenCalledWith({ error: 'Forbidden: Insufficient permissions' });
     });
@@ -469,7 +437,7 @@ describe('Users Routes', () => {
 
       handlers['/users/:id_get_pre'](request, mockReply);
 
-      expect(mockFastify.checkRole).not.toHaveBeenCalled();
+      expect(mockFastify.requireSubjectManager).not.toHaveBeenCalled();
     });
 
     it('rejects unauthenticated request for /users/:id', () => {
@@ -491,7 +459,6 @@ describe('Users Routes', () => {
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID, name: 'Subject 1' });
       Subject.addUsers.mockResolvedValue(1);
       UserGroup.assignUserToGroup.mockResolvedValue();
-      Assignment.managesAnyInSubject.mockResolvedValue(true);
     });
 
     it('rejects unauthenticated request in preHandler', async () => {
@@ -506,14 +473,14 @@ describe('Users Routes', () => {
     });
 
     it('returns reply when role check fails in preHandler', async () => {
-      const mockFastify = createMockFastify({ checkRoleResult: false });
+      const mockFastify = createMockFastify({ requireSubjectManagerResult: false });
       const handlers = captureHandlers(mockFastify);
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       const request = { user: { id: '00000000-0000-4000-8000-000000000001', role: 'user' } };
       const result = await handlers['/users_post_pre'](request, mockReply);
-      expect(mockFastify.checkRole).toHaveBeenCalledWith(request, mockReply, ['admin', 'assignment_manager']);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
     });
 
@@ -719,7 +686,7 @@ describe('Users Routes', () => {
       expect(sendPasswordSetupEmail).toHaveBeenCalled();
     });
 
-    it('always sends setup email when creator is assignment_manager even if sendSetupEmail is false', async () => {
+    it('always sends setup email when creator is subject_manager even if sendSetupEmail is false', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
       User.findByUsername.mockResolvedValue(null);
@@ -738,7 +705,7 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'assignment_manager' }, body: { ...validCreateBody, sendSetupEmail: false } },
+        { user: { role: 'subject_manager' }, body: { ...validCreateBody, sendSetupEmail: false } },
         mockReply
       );
 
@@ -776,7 +743,7 @@ describe('Users Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(201);
     });
 
-    it('allows assignment_manager to create user with role user', async () => {
+    it('allows subject_manager to create user with role user', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
       User.findByUsername.mockResolvedValue(null);
@@ -796,7 +763,7 @@ describe('Users Routes', () => {
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
         {
-          user: { id: '00000000-0000-4000-8000-000000000001', role: 'assignment_manager' },
+          user: { id: '00000000-0000-4000-8000-000000000001', role: 'subject_manager' },
           body: { ...validCreateBody, role: 'user' },
         },
         mockReply
@@ -806,7 +773,7 @@ describe('Users Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(201);
     });
 
-    it('rejects assignment_manager from creating admin user', async () => {
+    it('rejects subject_manager from creating admin user', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
 
@@ -816,7 +783,7 @@ describe('Users Routes', () => {
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
         {
-          user: { id: '00000000-0000-4000-8000-000000000001', role: 'assignment_manager' },
+          user: { id: '00000000-0000-4000-8000-000000000001', role: 'subject_manager' },
           body: { username: 'newadmin', email: 'admin@test.com', firstName: 'Test', lastName: 'User', role: 'admin' },
         },
         mockReply
@@ -824,12 +791,12 @@ describe('Users Routes', () => {
 
       expect(mockReply.code).toHaveBeenCalledWith(403);
       expect(mockReply.send).toHaveBeenCalledWith({
-        error: 'Only admins can create admin or assignment manager users',
+        error: 'Only admins can create admin or subject manager users',
       });
       expect(User.create).not.toHaveBeenCalled();
     });
 
-    it('rejects assignment_manager from creating assignment_manager user', async () => {
+    it('rejects subject_manager from creating subject_manager user', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
 
@@ -839,13 +806,13 @@ describe('Users Routes', () => {
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
         {
-          user: { id: '00000000-0000-4000-8000-000000000001', role: 'assignment_manager' },
+          user: { id: '00000000-0000-4000-8000-000000000001', role: 'subject_manager' },
           body: {
             username: 'newam',
             email: 'am@test.com',
             firstName: 'Test',
             lastName: 'User',
-            role: 'assignment_manager',
+            role: 'subject_manager',
           },
         },
         mockReply
@@ -853,7 +820,7 @@ describe('Users Routes', () => {
 
       expect(mockReply.code).toHaveBeenCalledWith(403);
       expect(mockReply.send).toHaveBeenCalledWith({
-        error: 'Only admins can create admin or assignment manager users',
+        error: 'Only admins can create admin or subject manager users',
       });
       expect(User.create).not.toHaveBeenCalled();
     });
@@ -920,51 +887,24 @@ describe('Users Routes', () => {
       expect(User.create).not.toHaveBeenCalled();
     });
 
-    it('returns 403 when an assignment manager creates a user in a subject they do not manage', async () => {
+    it('creates nobody when the caller does not manage one of the subjects', async () => {
       const mockFastify = createMockFastify();
+      mockFastify.assertManagesSubject.mockImplementation(async (_request, _reply, id) => id === SUBJECT_ID);
       const handlers = captureHandlers(mockFastify);
-      Assignment.managesAnyInSubject.mockResolvedValue(false);
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post'](
-        { user: { id: '00000000-0000-4000-8000-000000000099', role: 'assignment_manager' }, body: validCreateBody },
-        mockReply
-      );
+      const request = {
+        user: { id: '00000000-0000-4000-8000-000000000099', role: 'subject_manager' },
+        body: { ...validCreateBody, subjectIds: [SUBJECT_ID, SUBJECT_ID_2] },
+      };
+      const result = await handlers['/users_post'](request, mockReply);
 
-      expect(Assignment.managesAnyInSubject).toHaveBeenCalledWith(
-        '00000000-0000-4000-8000-000000000099',
-        validCreateBody.subjectIds[0]
-      );
-      expect(mockReply.code).toHaveBeenCalledWith(403);
-      expect(mockReply.send).toHaveBeenCalledWith({
-        error: 'Forbidden: You do not manage any assignment in this subject',
-      });
+      expect(mockFastify.assertManagesSubject).toHaveBeenLastCalledWith(request, mockReply, SUBJECT_ID_2);
+      expect(result).toBe(mockReply);
+      expect(User.findByEmail).not.toHaveBeenCalled();
       expect(User.create).not.toHaveBeenCalled();
-    });
-
-    it('allows an assignment manager to create a user in a subject they manage', async () => {
-      const mockFastify = createMockFastify();
-      const handlers = captureHandlers(mockFastify);
-      Assignment.managesAnyInSubject.mockResolvedValue(true);
-      User.create.mockResolvedValue({
-        id: '00000000-0000-4000-8000-000000000001',
-        username: 'newuser',
-        email: 'new@test.com',
-      });
-      PasswordResetToken.create.mockResolvedValue({ token: 'setup-token' });
-      const usersRoutes = require('../../src/routes/users');
-      usersRoutes(mockFastify, {});
-
-      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post'](
-        { user: { id: '00000000-0000-4000-8000-000000000099', role: 'assignment_manager' }, body: validCreateBody },
-        mockReply
-      );
-
-      expect(User.create).toHaveBeenCalled();
-      expect(mockReply.code).toHaveBeenCalledWith(201);
     });
 
     it('returns 400 when groupId is provided without assignmentId', async () => {
@@ -1185,12 +1125,11 @@ describe('Users Routes', () => {
       expect(warning).toContain('setup email was not sent');
     });
 
-    it('creates assignment manager with assignmentIds and calls Assignment.addManagers', async () => {
+    it('creates a subject manager for the chosen subjects without enrolling them', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
-      Role.findByName.mockResolvedValue({ id: '20000000-0000-4000-8000-000000000002', name: 'assignment_manager' });
-      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID });
-      Assignment.addManagers.mockResolvedValue(1);
+      Role.findByName.mockResolvedValue({ id: '20000000-0000-4000-8000-000000000002', name: 'subject_manager' });
+      Subject.addManagedSubjects.mockResolvedValue(1);
       User.create.mockResolvedValue({
         id: '00000000-0000-4000-8000-000000000005',
         username: 'newam',
@@ -1210,24 +1149,63 @@ describe('Users Routes', () => {
             email: 'am@test.com',
             firstName: 'Test',
             lastName: 'User',
-            role: 'assignment_manager',
-            assignmentIds: [ASSIGNMENT_ID],
+            role: 'subject_manager',
+            managedSubjectIds: [SUBJECT_ID],
           },
         },
         mockReply
       );
 
-      expect(Assignment.findById).toHaveBeenCalledWith(ASSIGNMENT_ID);
-      expect(Assignment.addManagers).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000005', [ASSIGNMENT_ID]);
+      expect(Subject.findById).toHaveBeenCalledWith(SUBJECT_ID);
+      expect(Subject.addManagedSubjects).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000005', [SUBJECT_ID]);
       expect(Subject.addUsers).not.toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(201);
     });
 
-    it('returns 404 when an assignment manager assignmentId does not exist', async () => {
+    it.each([
+      [
+        'names our own reason',
+        Object.assign(new Error('All managers must have the subject manager role'), { statusCode: 400 }),
+        'All managers must have the subject manager role',
+      ],
+      ['hides a database error', new Error('relation "secret" failed'), 'unexpected error'],
+    ])('warns when the subjects to manage cannot be saved, and %s', async (_title, failure, reason) => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
-      Role.findByName.mockResolvedValue({ id: '20000000-0000-4000-8000-000000000002', name: 'assignment_manager' });
-      Assignment.findById.mockResolvedValue(null);
+      Role.findByName.mockResolvedValue({ id: '20000000-0000-4000-8000-000000000002', name: 'subject_manager' });
+      Subject.addManagedSubjects.mockRejectedValue(failure);
+      User.create.mockResolvedValue({ id: '00000000-0000-4000-8000-000000000005', username: 'newsm' });
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      await handlers['/users_post'](
+        {
+          user: { id: '00000000-0000-4000-8000-000000000001', role: 'admin' },
+          body: {
+            username: 'newsm',
+            email: 'sm@test.com',
+            firstName: 'Test',
+            lastName: 'User',
+            role: 'subject_manager',
+            managedSubjectIds: [SUBJECT_ID],
+            sendSetupEmail: false,
+          },
+        },
+        mockReply
+      );
+
+      expect(mockReply.code).toHaveBeenCalledWith(201);
+      expect(mockReply.send.mock.calls[0][0].warning).toBe(
+        `User created but not set as a manager of the chosen subjects: ${reason}`
+      );
+    });
+
+    it('returns 404 when a subject to manage does not exist', async () => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      Role.findByName.mockResolvedValue({ id: '20000000-0000-4000-8000-000000000002', name: 'subject_manager' });
+      Subject.findById.mockResolvedValue(null);
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
 
@@ -1240,22 +1218,22 @@ describe('Users Routes', () => {
             email: 'am@test.com',
             firstName: 'Test',
             lastName: 'User',
-            role: 'assignment_manager',
-            assignmentIds: [ASSIGNMENT_ID],
+            role: 'subject_manager',
+            managedSubjectIds: [SUBJECT_ID],
           },
         },
         mockReply
       );
 
       expect(mockReply.code).toHaveBeenCalledWith(404);
-      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Assignment not found' });
+      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Subject not found' });
       expect(User.create).not.toHaveBeenCalled();
     });
 
-    it('ignores subjectIds and placement fields for assignment_manager role', async () => {
+    it('ignores subjectIds and placement fields for subject_manager role', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
-      Role.findByName.mockResolvedValue({ id: '20000000-0000-4000-8000-000000000002', name: 'assignment_manager' });
+      Role.findByName.mockResolvedValue({ id: '20000000-0000-4000-8000-000000000002', name: 'subject_manager' });
       User.create.mockResolvedValue({
         id: '00000000-0000-4000-8000-000000000005',
         username: 'newam',
@@ -1275,7 +1253,7 @@ describe('Users Routes', () => {
             email: 'am@test.com',
             firstName: 'Test',
             lastName: 'User',
-            role: 'assignment_manager',
+            role: 'subject_manager',
             subjectIds: [SUBJECT_ID],
             assignmentId: ASSIGNMENT_ID,
             groupId: GROUP_ID,
@@ -1388,7 +1366,7 @@ describe('Users Routes', () => {
     const TARGET_USER_ID = '00000000-0000-4000-8000-000000000001';
 
     const makeGroupRequest = (body) => ({
-      user: { id: '00000000-0000-4000-8000-000000000009', role: 'assignment_manager' },
+      user: { id: '00000000-0000-4000-8000-000000000009', role: 'subject_manager' },
       params: { id: TARGET_USER_ID },
       body,
     });
@@ -1461,8 +1439,8 @@ describe('Users Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'User not found' });
     });
 
-    it('returns reply when requireAssignmentManager fails', async () => {
-      const mockFastify = createMockFastify({ requireAssignmentManagerResult: false });
+    it('returns reply when requireSubjectManager fails', async () => {
+      const mockFastify = createMockFastify({ requireSubjectManagerResult: false });
       const handlers = captureHandlers(mockFastify);
       setupGroupMocks();
 
@@ -1473,13 +1451,13 @@ describe('Users Routes', () => {
       const request = makeGroupRequest({ assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID });
       const result = await handlers['/users/:id/group_put'](request, mockReply);
 
-      expect(mockFastify.requireAssignmentManager).toHaveBeenCalledWith(request, mockReply);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
       expect(UserGroup.assignUserToGroup).not.toHaveBeenCalled();
     });
 
-    it('returns reply when assertManagesAssignment fails', async () => {
-      const mockFastify = createMockFastify({ assertManagesAssignmentResult: false });
+    it('returns reply when assertManagesSubject fails', async () => {
+      const mockFastify = createMockFastify({ assertManagesSubjectResult: false });
       const handlers = captureHandlers(mockFastify);
       setupGroupMocks();
 
@@ -1490,7 +1468,7 @@ describe('Users Routes', () => {
       const request = makeGroupRequest({ assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID });
       const result = await handlers['/users/:id/group_put'](request, mockReply);
 
-      expect(mockFastify.assertManagesAssignment).toHaveBeenCalledWith(request, mockReply, ASSIGNMENT_ID);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, mockReply, SUBJECT_ID);
       expect(result).toBe(mockReply);
       expect(UserGroup.assignUserToGroup).not.toHaveBeenCalled();
     });
@@ -1729,27 +1707,24 @@ describe('Users Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Forbidden: You can only edit your own profile' });
     });
 
-    it.each(['user', 'assignment_manager', 'admin'])(
-      'rejects assignment_manager editing another %s',
-      async (roleName) => {
-        const mockFastify = createMockFastify();
-        const handlers = captureHandlers(mockFastify);
-        User.findById.mockResolvedValue({
-          id: '00000000-0000-4000-8000-000000000002',
-          role_name: roleName,
-        });
-        const usersRoutes = require('../../src/routes/users');
-        usersRoutes(mockFastify, {});
-        const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-        const request = {
-          user: { id: '00000000-0000-4000-8000-000000000001', role: 'assignment_manager' },
-          params: { id: '00000000-0000-4000-8000-000000000002' },
-        };
-        await handlers['/users/:id_put_pre'](request, mockReply);
-        expect(mockReply.code).toHaveBeenCalledWith(403);
-        expect(mockReply.send).toHaveBeenCalledWith({ error: 'Forbidden: You can only edit your own profile' });
-      }
-    );
+    it.each(['user', 'subject_manager', 'admin'])('rejects subject_manager editing another %s', async (roleName) => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      User.findById.mockResolvedValue({
+        id: '00000000-0000-4000-8000-000000000002',
+        role_name: roleName,
+      });
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      const request = {
+        user: { id: '00000000-0000-4000-8000-000000000001', role: 'subject_manager' },
+        params: { id: '00000000-0000-4000-8000-000000000002' },
+      };
+      await handlers['/users/:id_put_pre'](request, mockReply);
+      expect(mockReply.code).toHaveBeenCalledWith(403);
+      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Forbidden: You can only edit your own profile' });
+    });
 
     it('allows admin to edit another user', async () => {
       const mockFastify = createMockFastify();
@@ -1832,7 +1807,7 @@ describe('Users Routes', () => {
       });
     });
 
-    it('assignment_manager can edit their own profile', async () => {
+    it('subject_manager can edit their own profile', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
       User.update.mockResolvedValue({
@@ -1847,12 +1822,12 @@ describe('Users Routes', () => {
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users/:id_put'](
         {
-          user: { id: '00000000-0000-4000-8000-000000000001', role: 'assignment_manager' },
+          user: { id: '00000000-0000-4000-8000-000000000001', role: 'subject_manager' },
           params: { id: '00000000-0000-4000-8000-000000000001' },
           targetUser: {
             id: '00000000-0000-4000-8000-000000000001',
             username: 'am1',
-            role_name: 'assignment_manager',
+            role_name: 'subject_manager',
             status: 'active',
           },
           body: { firstName: 'Mina' },
@@ -1866,7 +1841,7 @@ describe('Users Routes', () => {
       );
     });
 
-    it.each(['user', 'assignment_manager'])('%s cannot change their own email', async (role) => {
+    it.each(['user', 'subject_manager'])('%s cannot change their own email', async (role) => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
       const usersRoutes = require('../../src/routes/users');
@@ -1889,7 +1864,7 @@ describe('Users Routes', () => {
       expect(User.update).not.toHaveBeenCalled();
     });
 
-    it('assignment_manager cannot set enabled on their own account — explicit 403 (admins only)', async () => {
+    it('subject_manager cannot set enabled on their own account — explicit 403 (admins only)', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
 
@@ -1899,12 +1874,12 @@ describe('Users Routes', () => {
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users/:id_put'](
         {
-          user: { id: '00000000-0000-4000-8000-000000000001', role: 'assignment_manager' },
+          user: { id: '00000000-0000-4000-8000-000000000001', role: 'subject_manager' },
           params: { id: '00000000-0000-4000-8000-000000000001' },
           targetUser: {
             id: '00000000-0000-4000-8000-000000000001',
             username: 'oldname',
-            role_name: 'assignment_manager',
+            role_name: 'subject_manager',
             status: 'active',
           },
           body: { email: 'new@test.com', enabled: false },
@@ -2958,7 +2933,6 @@ describe('Users Routes', () => {
       Subject.addUsers.mockImplementation((_subjectId, ids) =>
         Promise.resolve({ added: ids.length, alreadyEnrolled: 0, suspended: 0 })
       );
-      Assignment.managesAnyInSubject.mockResolvedValue(true);
     });
 
     it('returns 400 when subjectId is missing', async () => {
@@ -3013,75 +2987,22 @@ describe('Users Routes', () => {
       expect(User.create).not.toHaveBeenCalled();
     });
 
-    it('returns 403 when assignment manager does not manage any assignment in the subject', async () => {
-      const mockFastify = createMockFastify();
+    it('imports nothing when the caller does not manage the subject', async () => {
+      const mockFastify = createMockFastify({ assertManagesSubjectResult: false });
       const handlers = captureHandlers(mockFastify);
-      Assignment.managesAnyInSubject.mockResolvedValue(false);
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      const amUser = { id: '00000000-0000-4000-8000-000000000042', role: 'assignment_manager' };
-      await handlers['/users/import_post'](
-        makeImportRequest({ users: [{ username: 'u', email: 'e@e.com', firstName: 'F', lastName: 'L' }] }, amUser),
-        mockReply
+      const amUser = { id: '00000000-0000-4000-8000-000000000042', role: 'subject_manager' };
+      const request = makeImportRequest(
+        { users: [{ username: 'u', email: 'e@e.com', firstName: 'F', lastName: 'L' }] },
+        amUser
       );
-      expect(Assignment.managesAnyInSubject).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000042', SUBJECT_ID);
-      expect(mockReply.code).toHaveBeenCalledWith(403);
-      expect(mockReply.send).toHaveBeenCalledWith({
-        error: 'Forbidden: You do not manage any assignment in this subject',
-      });
+      const result = await handlers['/users/import_post'](request, mockReply);
+      expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, mockReply, SUBJECT_ID);
+      expect(result).toBe(mockReply);
       expect(User.create).not.toHaveBeenCalled();
-    });
-
-    it('allows assignment manager who manages an assignment in the subject', async () => {
-      const mockFastify = createMockFastify();
-      const handlers = captureHandlers(mockFastify);
-      Role.findByName.mockResolvedValue({ id: 'r1', name: 'user' });
-      User.create.mockResolvedValue({ id: 'u2', username: 'newuser', email: 'new@test.com' });
-      const usersRoutes = require('../../src/routes/users');
-      usersRoutes(mockFastify, {});
-      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      const amUser = { id: '00000000-0000-4000-8000-000000000042', role: 'assignment_manager' };
-      await handlers['/users/import_post'](
-        makeImportRequest(
-          { users: [{ username: 'newuser', email: 'new@test.com', firstName: 'New', lastName: 'User' }] },
-          amUser
-        ),
-        mockReply
-      );
-      expect(mockReply.send).toHaveBeenCalledWith({
-        imported: 1,
-        enrolled: 0,
-        skipped: 0,
-        suspended: 0,
-        errors: [],
-        emailErrors: [],
-      });
-    });
-
-    it('does not check subject management for admin callers', async () => {
-      const mockFastify = createMockFastify();
-      const handlers = captureHandlers(mockFastify);
-      Role.findByName.mockResolvedValue({ id: 'r1', name: 'user' });
-      User.create.mockResolvedValue({ id: 'u2', username: 'newuser', email: 'new@test.com' });
-      const usersRoutes = require('../../src/routes/users');
-      usersRoutes(mockFastify, {});
-      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users/import_post'](
-        makeImportRequest({
-          users: [{ username: 'newuser', email: 'new@test.com', firstName: 'New', lastName: 'User' }],
-        }),
-        mockReply
-      );
-      expect(Assignment.managesAnyInSubject).not.toHaveBeenCalled();
-      expect(mockReply.send).toHaveBeenCalledWith({
-        imported: 1,
-        enrolled: 0,
-        skipped: 0,
-        suspended: 0,
-        errors: [],
-        emailErrors: [],
-      });
+      expect(Subject.addUsers).not.toHaveBeenCalled();
     });
 
     it('enrols created and overwritten users in the subject', async () => {
@@ -3134,15 +3055,15 @@ describe('Users Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('rejects user without admin/assignment_manager role', async () => {
-      const mockFastify = createMockFastify({ checkRoleResult: false });
+    it('rejects user without admin/subject_manager role', async () => {
+      const mockFastify = createMockFastify({ requireSubjectManagerResult: false });
       const handlers = captureHandlers(mockFastify);
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       const request = { user: { id: 'u1', role: 'user' } };
       const result = await handlers['/users/import_post_pre'](request, mockReply);
-      expect(mockFastify.checkRole).toHaveBeenCalledWith(request, mockReply, ['admin', 'assignment_manager']);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
     });
 
@@ -3441,7 +3362,7 @@ describe('Users Routes', () => {
 
     it.each([
       ['admin', 'admin'],
-      ['assignment_manager', 'peeram'],
+      ['subject_manager', 'peeram'],
     ])('protects a %s account from overwrite', async (roleName, username) => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
@@ -3478,7 +3399,7 @@ describe('Users Routes', () => {
           {
             row: 1,
             identifier: username,
-            reason: 'Cannot import admin or assignment manager account',
+            reason: 'Cannot import admin or subject manager account',
           },
         ],
       });
@@ -3671,7 +3592,7 @@ describe('Users Routes', () => {
       );
 
       // Second row has same email — caught by map-sync; role_name from roleRecord means the
-      // 'student' role_name does not accidentally satisfy the admin/AM guard, so the error
+      // 'student' role_name does not accidentally satisfy the admin/SM guard, so the error
       // is the expected duplicate-email reason (not silently skipped or misclassified)
       expect(User.create).toHaveBeenCalledTimes(1);
       expect(mockReply.send).toHaveBeenCalledWith({
@@ -4036,15 +3957,15 @@ describe('Users Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
-    it('rejects user without admin/assignment_manager role', async () => {
-      const mockFastify = createMockFastify({ checkRoleResult: false });
+    it('rejects user without admin/subject_manager role', async () => {
+      const mockFastify = createMockFastify({ requireSubjectManagerResult: false });
       const handlers = captureHandlers(mockFastify);
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       const request = { user: { id: 'u1', role: 'user' } };
       const result = await handlers['/users/send-setup-emails_post_pre'](request, mockReply);
-      expect(mockFastify.checkRole).toHaveBeenCalledWith(request, mockReply, ['admin', 'assignment_manager']);
+      expect(mockFastify.requireSubjectManager).toHaveBeenCalledWith(request, mockReply);
       expect(result).toBe(mockReply);
     });
 
@@ -4145,16 +4066,13 @@ describe('Users Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(500);
     });
 
-    it('AM can send to explicit targets when every target is enrolled in a managed subject', async () => {
+    it('SM can send to explicit targets when every target is enrolled in a managed subject', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
       const amId = '22222222-0000-4000-8000-000000000001';
       const uid1 = '11111111-0000-4000-8000-000000000001';
-      Assignment.findManagedBy.mockResolvedValue([{ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID }]);
       User.findByIds.mockResolvedValue([{ id: uid1, username: 'pending1', status: 'pending' }]);
-      Subject.findForUsers.mockResolvedValue([
-        { user_id: uid1, id: SUBJECT_ID, name: 'Subject A', membership_enabled: false },
-      ]);
+      Subject.filterUsersManagedBy.mockResolvedValue(new Set([uid1]));
       PasswordResetToken.create.mockResolvedValue({ token: 'tok123' });
       sendPasswordSetupEmail.mockResolvedValue(true);
       const usersRoutes = require('../../src/routes/users');
@@ -4162,37 +4080,32 @@ describe('Users Routes', () => {
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
 
       await handlers['/users/send-setup-emails_post'](
-        { user: { id: amId, role: 'assignment_manager' }, body: { userIds: [uid1] } },
+        { user: { id: amId, role: 'subject_manager' }, body: { userIds: [uid1] } },
         mockReply
       );
 
-      expect(Assignment.findManagedBy).toHaveBeenCalledWith(amId);
-      expect(Subject.findForUsers).toHaveBeenCalledWith([uid1]);
+      expect(Subject.filterUsersManagedBy).toHaveBeenCalledWith(amId, [uid1]);
       expect(sendPasswordSetupEmail).toHaveBeenCalledTimes(1);
       expect(mockReply.send).toHaveBeenCalledWith({ sent: 1, errors: [] });
     });
 
-    it('AM with any out-of-scope explicit target gets 403 before any email is sent', async () => {
+    it('SM with any out-of-scope explicit target gets 403 before any email is sent', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
       const amId = '22222222-0000-4000-8000-000000000001';
       const uid1 = '11111111-0000-4000-8000-000000000001';
       const uid2 = '11111111-0000-4000-8000-000000000002';
-      Assignment.findManagedBy.mockResolvedValue([{ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID }]);
       User.findByIds.mockResolvedValue([
         { id: uid1, username: 'pending1', status: 'pending' },
         { id: uid2, username: 'outofscope', status: 'pending' },
       ]);
-      Subject.findForUsers.mockResolvedValue([
-        { user_id: uid1, id: SUBJECT_ID, name: 'Subject A', membership_enabled: true },
-        { user_id: uid2, id: SUBJECT_ID_2, name: 'Subject B', membership_enabled: true },
-      ]);
+      Subject.filterUsersManagedBy.mockResolvedValue(new Set([uid1]));
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
 
       await handlers['/users/send-setup-emails_post'](
-        { user: { id: amId, role: 'assignment_manager' }, body: { userIds: [uid1, uid2] } },
+        { user: { id: amId, role: 'subject_manager' }, body: { userIds: [uid1, uid2] } },
         mockReply
       );
 
@@ -4201,21 +4114,17 @@ describe('Users Routes', () => {
       expect(sendPasswordSetupEmail).not.toHaveBeenCalled();
     });
 
-    it('AM all-pending mode only sends to pending users of managed subjects', async () => {
+    it('SM all-pending mode only sends to pending users of managed subjects', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
       const amId = '22222222-0000-4000-8000-000000000001';
       const uid1 = '11111111-0000-4000-8000-000000000001';
       const uid2 = '11111111-0000-4000-8000-000000000002';
-      Assignment.findManagedBy.mockResolvedValue([{ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID }]);
       User.findAll.mockResolvedValue([
         { id: uid1, username: 'managedpending', status: 'pending' },
         { id: uid2, username: 'unmanagedpending', status: 'pending' },
       ]);
-      Subject.findForUsers.mockResolvedValue([
-        { user_id: uid1, id: SUBJECT_ID, name: 'Subject A', membership_enabled: true },
-        { user_id: uid2, id: SUBJECT_ID_2, name: 'Subject B', membership_enabled: true },
-      ]);
+      Subject.filterUsersManagedBy.mockResolvedValue(new Set([uid1]));
       PasswordResetToken.create.mockResolvedValue({ token: 'tok123' });
       sendPasswordSetupEmail.mockResolvedValue(true);
       const usersRoutes = require('../../src/routes/users');
@@ -4223,7 +4132,7 @@ describe('Users Routes', () => {
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
 
       await handlers['/users/send-setup-emails_post'](
-        { user: { id: amId, role: 'assignment_manager' }, body: {} },
+        { user: { id: amId, role: 'subject_manager' }, body: {} },
         mockReply
       );
 
@@ -4236,7 +4145,7 @@ describe('Users Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ sent: 1, errors: [] });
     });
 
-    it('admin all-pending mode is unscoped and never queries managed assignments', async () => {
+    it('admin all-pending mode is unscoped and never queries managed subjects', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
       const pendingUsers = [{ id: 'u1', username: 'pending1', status: 'pending' }];
@@ -4249,8 +4158,7 @@ describe('Users Routes', () => {
 
       await handlers['/users/send-setup-emails_post']({ user: { id: 'admin1', role: 'admin' }, body: {} }, mockReply);
 
-      expect(Assignment.findManagedBy).not.toHaveBeenCalled();
-      expect(Subject.findForUsers).not.toHaveBeenCalled();
+      expect(Subject.filterUsersManagedBy).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({ sent: 1, errors: [] });
     });
   });
@@ -4276,7 +4184,7 @@ describe('Users Routes', () => {
     it('rejects non-admin user (403)', async () => {
       const { mockFastify, handlers, reply } = setupUsersRoute({ requireAdminResult: false });
       const request = {
-        user: { id: '00000000-0000-4000-8000-000000000002', role: 'assignment_manager' },
+        user: { id: '00000000-0000-4000-8000-000000000002', role: 'subject_manager' },
         body: { ids: ['11111111-0000-4000-8000-000000000001'] },
       };
       const result = await handlers['/users/bulk_delete_pre'](request, reply);

@@ -35,7 +35,7 @@ async function cleanDatabase() {
   await db.query(`
     DELETE FROM password_reset_tokens WHERE TRUE;
     DELETE FROM user_groups WHERE TRUE;
-    DELETE FROM assignment_managers WHERE TRUE;
+    DELETE FROM subject_managers WHERE TRUE;
     DELETE FROM user_subjects WHERE TRUE;
     DELETE FROM users WHERE LOWER(username) != 'admin';
     DELETE FROM groups WHERE TRUE;
@@ -120,14 +120,14 @@ async function addUserToSubject(userId, subjectId, enabled = true) {
 }
 
 /**
- * Make a user the manager of an assignment directly in the DB.
+ * Make a user the manager of a subject directly in the DB.
  */
-async function assignManager(userId, assignmentId) {
+async function assignManager(userId, subjectId) {
   const db = getPool();
-  const { rows } = await db.query(
-    'INSERT INTO assignment_managers (user_id, assignment_id) VALUES ($1, $2) RETURNING *',
-    [userId, assignmentId]
-  );
+  const { rows } = await db.query('INSERT INTO subject_managers (user_id, subject_id) VALUES ($1, $2) RETURNING *', [
+    userId,
+    subjectId,
+  ]);
   return rows[0];
 }
 

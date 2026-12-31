@@ -7,8 +7,8 @@
  * migrations to it, so it can never catch a migration that only breaks when
  * older objects are already present. Two real outages were shipped that way:
  * hierarchy tables with UUID foreign keys to a still-INTEGER `users.id`
- * (SQLSTATE 42804), and `createSQL` seeding the `assignment_manager` role
- * before migration 001 renames `team_manager` onto that name (SQLSTATE 23505).
+ * (SQLSTATE 42804), and `createSQL` seeding a role name before migration 001
+ * renames `team_manager` onto that name (SQLSTATE 23505).
  *
  * These tests use their own throwaway containers rather than the suite's shared
  * one, because they need a database that does NOT already have the schema.
@@ -52,12 +52,16 @@ const LEGACY_SCHEMA = `
     ('legacystu',   'ls@example.com', 'x', 3, 2);
 `;
 
-/** Applies createSQL then every migration, in the order src/db/migrate.js uses. */
-async function upgrade(client) {
+/**
+ * Applies createSQL then every pending migration, in the order src/db/migrate.js
+ * uses. `before` stops at that migration, to build an older database.
+ */
+async function upgrade(client, { before } = {}) {
   await client.query(createSQL);
+  const applied = new Set((await client.query('SELECT name FROM schema_migrations')).rows.map((r) => r.name));
   const files = fs
     .readdirSync(MIGRATIONS_DIR)
-    .filter((f) => f.endsWith('.sql'))
+    .filter((f) => f.endsWith('.sql') && !applied.has(f) && (!before || f < before))
     .sort();
   for (const file of files) {
     await client.query(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'));
@@ -151,28 +155,29 @@ describe('Legacy database upgrade', () => {
     expect(rows.map((r) => r.username)).toEqual(['legacyadmin', 'legacystu', 'legacytm']);
   });
 
-  // Migration 001 renames team_manager; createSQL must not have already taken
-  // that name, or the rename collides on roles_name_key.
-  it('renames team_manager to assignment_manager without duplicating the role', async () => {
+  // Migrations 001 and 019 rename the role; createSQL must not have already
+  // taken either name, or the rename collides on roles_name_key.
+  it('renames team_manager to subject_manager without duplicating the role', async () => {
     const { rows } = await legacy.pool.query('SELECT name FROM roles ORDER BY name');
-    expect(rows.map((r) => r.name)).toEqual(['admin', 'assignment_manager', 'user']);
+    expect(rows.map((r) => r.name)).toEqual(['admin', 'subject_manager', 'user']);
 
     const managed = await legacy.pool.query(
       `SELECT r.name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.username = 'legacytm'`
     );
-    expect(managed.rows[0].name).toBe('assignment_manager');
+    expect(managed.rows[0].name).toBe('subject_manager');
   });
 
   it('creates the hierarchy tables and drops the legacy group column', async () => {
     const { rows } = await legacy.pool.query(
       `SELECT table_name FROM information_schema.tables
        WHERE table_schema = 'public'
-         AND table_name IN ('subjects', 'assignments', 'user_subjects', 'user_groups', 'assignment_managers')
+         AND table_name IN ('subjects', 'assignments', 'user_subjects', 'user_groups', 'assignment_managers',
+                            'subject_managers')
        ORDER BY table_name`
     );
     expect(rows.map((r) => r.table_name)).toEqual([
-      'assignment_managers',
       'assignments',
+      'subject_managers',
       'subjects',
       'user_groups',
       'user_subjects',
@@ -246,5 +251,78 @@ describe('Legacy database upgrade', () => {
     const before = await columnsOf(legacy.pool);
     await expect(legacy.pool.query(createSQL)).resolves.toBeDefined();
     expect(await columnsOf(legacy.pool)).toEqual(before);
+  });
+});
+
+describe('Migration 019: assignment managers become subject managers', () => {
+  jest.setTimeout(180000);
+
+  let db;
+
+  const managersOf = async () =>
+    (
+      await db.pool.query(
+        `SELECT u.username, s.name AS subject FROM subject_managers sm
+         JOIN users u ON u.id = sm.user_id JOIN subjects s ON s.id = sm.subject_id
+         ORDER BY u.username, s.name`
+      )
+    ).rows.map((r) => `${r.username}:${r.subject}`);
+
+  beforeAll(async () => {
+    db = await startDatabase();
+    await db.pool.query(LEGACY_SCHEMA);
+    await upgrade(db.pool, { before: '019' });
+    await db.pool.query(`
+      INSERT INTO users (username, email, first_name, last_name, role_id)
+      SELECT name, name || '@example.com', name, name, (SELECT id FROM roles WHERE name = role)
+      FROM (VALUES ('several', 'assignment_manager'), ('across', 'assignment_manager'),
+                   ('none', 'assignment_manager'), ('demoted', 'user')) AS v(name, role);
+      INSERT INTO subjects (name) VALUES ('Physics'), ('Chemistry'), ('Unmanaged');
+      INSERT INTO assignments (subject_id, name)
+      SELECT id, a FROM subjects, (VALUES ('A1'), ('A2')) AS v(a);
+      INSERT INTO assignment_managers (user_id, assignment_id)
+      SELECT u.id, a.id
+      FROM (VALUES ('several', 'Physics', 'A1'), ('several', 'Physics', 'A2'),
+                   ('across', 'Physics', 'A2'), ('across', 'Chemistry', 'A1'),
+                   ('demoted', 'Chemistry', 'A1')) AS v(username, subject, assignment)
+      JOIN users u ON u.username = v.username
+      JOIN subjects s ON s.name = v.subject
+      JOIN assignments a ON a.subject_id = s.id AND a.name = v.assignment;
+    `);
+    await upgrade(db.pool);
+  });
+
+  afterAll(async () => {
+    await db?.pool.end();
+    await db?.container.stop();
+  });
+
+  it('gives each manager the whole subject once, and nothing to a former manager', async () => {
+    expect(await managersOf()).toEqual(['across:Chemistry', 'across:Physics', 'several:Physics']);
+  });
+
+  it('keeps every manager account in the renamed role', async () => {
+    const { rows } = await db.pool.query(
+      `SELECT u.username FROM users u JOIN roles r ON r.id = u.role_id
+       WHERE r.name = 'subject_manager' ORDER BY u.username`
+    );
+    expect(rows.map((r) => r.username)).toEqual(['across', 'legacytm', 'none', 'several']);
+  });
+
+  // createSQL runs on every start, so it must not bring the old role or table back.
+  it('stays converted after a restart', async () => {
+    await upgrade(db.pool);
+
+    const { rows: roles } = await db.pool.query('SELECT name FROM roles ORDER BY name');
+    expect(roles.map((r) => r.name)).toEqual(['admin', 'subject_manager', 'user']);
+    const { rows: old } = await db.pool.query(`SELECT to_regclass('public.assignment_managers') AS t`);
+    expect(old[0].t).toBeNull();
+    expect(await managersOf()).toHaveLength(3);
+  });
+
+  it('removes the manager row with its subject or its account', async () => {
+    await db.pool.query(`DELETE FROM subjects WHERE name = 'Chemistry'`);
+    await db.pool.query(`DELETE FROM users WHERE username = 'several'`);
+    expect(await managersOf()).toEqual(['across:Physics']);
   });
 });

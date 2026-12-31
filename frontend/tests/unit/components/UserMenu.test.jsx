@@ -136,8 +136,8 @@ describe('UserMenu', () => {
       expect(screen.queryByLabelText(/student id/i)).not.toBeInTheDocument();
     });
 
-    it('hides Student ID field for assignment_manager role', async () => {
-      const user = setup({ user: { ...baseUser, role: 'assignment_manager' } });
+    it('hides Student ID field for subject_manager role', async () => {
+      const user = setup({ user: { ...baseUser, role: 'subject_manager' } });
       renderMenu();
       await user.click(screen.getByRole('button', { name: /testuser/i }));
       await user.click(screen.getByRole('button', { name: /edit profile/i }));
@@ -152,7 +152,7 @@ describe('UserMenu', () => {
       expect(screen.getByDisplayValue('testuser')).toBeDisabled();
     });
 
-    it.each(['user', 'assignment_manager'])('email is read-only for role=%s and is not sent', async (role) => {
+    it.each(['user', 'subject_manager'])('email is read-only for role=%s and is not sent', async (role) => {
       const user = setup({ user: { ...baseUser, role } });
       api.put.mockResolvedValue({ data: {} });
       renderMenu();

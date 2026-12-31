@@ -55,7 +55,12 @@ class Group {
     if (!ids || ids.length === 0) {
       return [];
     }
-    const result = await pool.query('SELECT id, assignment_id, name FROM groups WHERE id = ANY($1)', [ids]);
+    const result = await pool.query(
+      `SELECT g.id, g.assignment_id, g.name, a.subject_id
+       FROM groups g JOIN assignments a ON a.id = g.assignment_id
+       WHERE g.id = ANY($1)`,
+      [ids]
+    );
     return result.rows;
   }
 

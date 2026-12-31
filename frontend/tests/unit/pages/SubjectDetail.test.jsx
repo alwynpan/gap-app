@@ -19,14 +19,13 @@ jest.mock('../../../src/context/AuthContext.jsx', () => ({
 // Keep the page tests light: replace the members section with a probe div that
 // exposes the props it received.
 jest.mock('../../../src/components/SubjectMembersSection.jsx', () => {
-  const MockSubjectMembersSection = ({ subject, isAdmin, canManage, managedAssignmentIds }) => (
+  const MockSubjectMembersSection = ({ subject, isAdmin, canManage }) => (
     <div
       data-testid="subject-members-section"
       data-subject-id={subject?.id}
       data-subject-name={subject?.name}
       data-is-admin={String(isAdmin)}
       data-can-manage={String(canManage)}
-      data-managed-assignment-ids={managedAssignmentIds.join(',')}
     />
   );
   MockSubjectMembersSection.displayName = 'MockSubjectMembersSection';
@@ -54,6 +53,8 @@ const makeAssignment = (overrides = {}) => ({
   ...overrides,
 });
 
+const asManager = (...managedSubjectIds) => ({ isAdmin: false, isSubjectManager: true, managedSubjectIds });
+
 const renderPage = () =>
   render(
     <MemoryRouter initialEntries={[`/subjects/${SUBJECT_ID}`]}>
@@ -66,7 +67,7 @@ const renderPage = () =>
 describe('SubjectDetail page', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    useAuth.mockReturnValue({ isAdmin: true, isAssignmentManager: true });
+    useAuth.mockReturnValue({ isAdmin: true, isSubjectManager: true });
   });
 
   afterEach(() => {
@@ -146,8 +147,8 @@ describe('SubjectDetail page', () => {
       expect(mockNavigate).not.toHaveBeenCalled();
     });
 
-    it('hides create and delete controls for non-admin assignment managers', async () => {
-      useAuth.mockReturnValue({ isAdmin: false, isAssignmentManager: true });
+    it('hides create and delete controls for non-admin subject managers', async () => {
+      useAuth.mockReturnValue(asManager(SUBJECT_ID));
       await setupPage();
       expect(screen.getByText('Assignment 1')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /\+ create assignment/i })).not.toBeInTheDocument();
@@ -190,46 +191,21 @@ describe('SubjectDetail page', () => {
       expect(probe).toHaveAttribute('data-can-manage', 'true');
     });
 
-    it('renders the members section for an AM managing an assignment in this subject', async () => {
-      useAuth.mockReturnValue({
-        isAdmin: false,
-        isAssignmentManager: true,
-        user: {
-          username: 'tm',
-          managedAssignments: [
-            { id: 'a0000000-0000-0000-0000-000000000009', subject_id: 'other-subject' },
-            { id: ASSIGNMENT_ID, subject_id: SUBJECT_ID },
-          ],
-        },
-      });
+    it('renders the members section for a manager of this subject', async () => {
+      useAuth.mockReturnValue(asManager('other-subject', SUBJECT_ID));
       await setupPage();
 
       const probe = screen.getByTestId('subject-members-section');
       expect(probe).toHaveAttribute('data-subject-id', SUBJECT_ID);
       expect(probe).toHaveAttribute('data-is-admin', 'false');
       expect(probe).toHaveAttribute('data-can-manage', 'true');
-      expect(probe.dataset.managedAssignmentIds.split(',')).toContain(ASSIGNMENT_ID);
     });
 
-    it('hides the members section from an AM who manages no assignment in this subject', async () => {
-      useAuth.mockReturnValue({
-        isAdmin: false,
-        isAssignmentManager: true,
-        user: {
-          username: 'tm',
-          managedAssignments: [{ id: 'a0000000-0000-0000-0000-000000000009', subject_id: 'other-subject' }],
-        },
-      });
+    it('hides the members section from a manager of another subject', async () => {
+      useAuth.mockReturnValue(asManager('other-subject'));
       await setupPage();
 
       expect(screen.getByText('Assignment 1')).toBeInTheDocument();
-      expect(screen.queryByTestId('subject-members-section')).not.toBeInTheDocument();
-    });
-
-    it('hides the members section from an AM without managedAssignments', async () => {
-      useAuth.mockReturnValue({ isAdmin: false, isAssignmentManager: true, user: { username: 'tm' } });
-      await setupPage();
-
       expect(screen.queryByTestId('subject-members-section')).not.toBeInTheDocument();
     });
   });
@@ -379,20 +355,20 @@ describe('SubjectDetail page', () => {
   });
 
   // ── Navigation ─────────────────────────────────────────────────────────
-  describe('Assignment managers', () => {
+  describe('Subject managers', () => {
     const ALICE = {
       id: 'am-1',
       username: 'alice',
       first_name: 'Alice',
       last_name: 'Lee',
-      role_name: 'assignment_manager',
+      role_name: 'subject_manager',
     };
 
-    it('lets an admin choose the managers of an assignment without leaving the page', async () => {
+    it('lets an admin choose the managers of the subject', async () => {
       const user = userEvent.setup();
       const subjectResponse = { data: { subject: makeSubject(), assignments: [makeAssignment()] } };
       api.get.mockImplementation((url) => {
-        if (url.endsWith(`/assignments/${ASSIGNMENT_ID}/managers`)) {
+        if (url.endsWith(`/subjects/${SUBJECT_ID}/managers`)) {
           return Promise.resolve({ data: { managers: [] } });
         }
         return Promise.resolve(url.endsWith('/users') ? { data: { users: [ALICE] } } : subjectResponse);
@@ -400,21 +376,21 @@ describe('SubjectDetail page', () => {
       api.put.mockResolvedValue({ data: {} });
       renderPage();
 
-      await user.click(await screen.findByRole('button', { name: 'Assignment Managers' }));
-      const dialog = await screen.findByRole('dialog', { name: 'Managers — Assignment 1' });
+      await user.click(await screen.findByRole('button', { name: 'Managers' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Managers — Mathematics' });
       await user.click(await within(dialog).findByRole('checkbox', { name: /alice/i }));
       await user.click(within(dialog).getByRole('button', { name: 'Save' }));
 
-      expect(await screen.findByText('Assignment managers updated successfully')).toBeInTheDocument();
+      expect(await screen.findByText('Subject managers updated successfully')).toBeInTheDocument();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(mockNavigate).not.toHaveBeenCalled();
     });
 
-    it('does not offer it to assignment managers', async () => {
-      useAuth.mockReturnValue({ isAdmin: false, isAssignmentManager: true });
+    it('does not offer it to subject managers', async () => {
+      useAuth.mockReturnValue(asManager(SUBJECT_ID));
       await setupPage();
       expect(screen.getByText('Assignment 1')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Assignment Managers' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Managers' })).not.toBeInTheDocument();
     });
   });
 

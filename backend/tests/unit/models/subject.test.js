@@ -430,4 +430,36 @@ describe('Subject Model', () => {
       expect(await Subject.isMember(SUBJECT_ID, USER_ID)).toBe(false);
     });
   });
+
+  // Success paths run against a real database in the integration suite.
+  describe('manager writes', () => {
+    let client;
+
+    beforeEach(() => {
+      client = { query: jest.fn(), release: jest.fn() };
+      pool.connect.mockResolvedValue(client);
+    });
+
+    it.each([
+      ['setManagers', () => Subject.setManagers(SUBJECT_ID, [USER_ID])],
+      ['addManagedSubjects', () => Subject.addManagedSubjects(USER_ID, [SUBJECT_ID])],
+    ])('%s rolls back, releases the connection and re-throws', async (_name, write) => {
+      client.query.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('boom')).mockResolvedValue({});
+
+      await expect(write()).rejects.toThrow('boom');
+
+      expect(client.query).toHaveBeenLastCalledWith('ROLLBACK');
+      expect(client.release).toHaveBeenCalledTimes(1);
+    });
+
+    it('addManagedSubjects opens no transaction for an empty list', async () => {
+      expect(await Subject.addManagedSubjects(USER_ID, [])).toBe(0);
+      expect(pool.connect).not.toHaveBeenCalled();
+    });
+  });
+
+  it('filterUsersManagedBy skips the query for an empty list', async () => {
+    expect(await Subject.filterUsersManagedBy(USER_ID, [])).toEqual(new Set());
+    expect(pool.query).not.toHaveBeenCalled();
+  });
 });

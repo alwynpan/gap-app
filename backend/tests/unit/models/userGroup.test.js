@@ -263,12 +263,12 @@ describe('UserGroup Model', () => {
       expect(mockClient.query).toHaveBeenNthCalledWith(6, expect.stringContaining('FOR UPDATE'), [USER_ID, SUBJECT_ID]);
     });
 
-    it.each(['admin', 'assignment_manager'])('throws 403 when the target is %s', async (roleName) => {
+    it.each(['admin', 'subject_manager'])('throws 403 when the target is %s', async (roleName) => {
       queue({ roleName });
 
       await expect(UserGroup.assignUserToGroup(USER_ID, GROUP_ID, { replace: true })).rejects.toMatchObject({
         statusCode: 403,
-        message: 'Admins and Assignment Managers cannot be assigned to a group',
+        message: 'Admins and Subject Managers cannot be assigned to a group',
       });
       expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
     });

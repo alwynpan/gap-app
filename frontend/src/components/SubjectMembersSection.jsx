@@ -16,11 +16,10 @@ const SUSPEND_WARNING =
  * "Members" section for the subject detail page.
  * Lists the subject's members with per-subject suspension controls, group
  * assignment, setup emails, and (for managers) user creation. Admins can also
- * enrol existing users. All actions are gated by `canManage` (admin or an
- * assignment manager managing an assignment in this subject). Managers can place
- * members only in the assignments listed in `managedAssignmentIds`.
+ * enrol existing users. All actions are gated by `canManage` (admin or a manager
+ * of this subject).
  */
-function SubjectMembersSection({ subject, isAdmin, canManage, managedAssignmentIds = [] }) {
+function SubjectMembersSection({ subject, isAdmin, canManage }) {
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -521,7 +520,6 @@ function SubjectMembersSection({ subject, isAdmin, canManage, managedAssignmentI
         <AssignGroupModal
           user={assignModalUser}
           subjects={[subject]}
-          allowedAssignmentIds={isAdmin ? null : managedAssignmentIds}
           onClose={() => setAssignModalUser(null)}
           onAssigned={() => {
             showSuccess('User group updated successfully');

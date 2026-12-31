@@ -1,8 +1,8 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 
-function ProtectedRoute({ children, requireAdmin = false, requireAssignmentManager = false }) {
-  const { isAuthenticated, loading, isAdmin, isAssignmentManager } = useAuth();
+function ProtectedRoute({ children, requireAdmin = false, requireSubjectManager = false }) {
+  const { isAuthenticated, loading, isAdmin, isSubjectManager } = useAuth();
 
   if (loading) {
     return (
@@ -20,7 +20,7 @@ function ProtectedRoute({ children, requireAdmin = false, requireAssignmentManag
     return <Navigate to="/dashboard" replace />;
   }
 
-  if (requireAssignmentManager && !isAssignmentManager) {
+  if (requireSubjectManager && !isSubjectManager) {
     return <Navigate to="/dashboard" replace />;
   }
 

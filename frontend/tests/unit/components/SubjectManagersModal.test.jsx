@@ -2,18 +2,18 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '@/utils/api';
-import AssignmentManagersModal from '../../../src/components/AssignmentManagersModal.jsx';
+import SubjectManagersModal from '../../../src/components/SubjectManagersModal.jsx';
 
 jest.mock('@/utils/api');
 
-const ASSIGNMENT = { id: 'a-1', name: 'Assignment 1' };
+const SUBJECT = { id: 's-1', name: 'Subject 1' };
 
 const ALICE = {
   id: 'am-1',
   username: 'alice',
   first_name: 'Alice',
   last_name: 'Lee',
-  role_name: 'assignment_manager',
+  role_name: 'subject_manager',
   enabled: true,
 };
 const BOB = { ...ALICE, id: 'am-2', username: 'bob', first_name: 'Bob', last_name: 'Ng', enabled: false };
@@ -33,7 +33,7 @@ const onSaved = jest.fn();
 const renderModal = () =>
   render(
     <MemoryRouter>
-      <AssignmentManagersModal assignment={ASSIGNMENT} onClose={onClose} onSaved={onSaved} />
+      <SubjectManagersModal subject={SUBJECT} onClose={onClose} onSaved={onSaved} />
     </MemoryRouter>
   );
 
@@ -45,10 +45,10 @@ beforeEach(() => {
   api.put.mockResolvedValue({ data: {} });
 });
 
-describe('AssignmentManagersModal', () => {
+describe('SubjectManagersModal', () => {
   it('requests and lists only manager accounts, and ticks the current managers', async () => {
     renderModal();
-    expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/\/users$/), { params: { role: 'assignment_manager' } });
+    expect(api.get).toHaveBeenCalledWith(expect.stringMatching(/\/users$/), { params: { role: 'subject_manager' } });
     expect(await screen.findByRole('checkbox', { name: /alice/i })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /bob/i })).not.toBeChecked();
     expect(screen.queryByRole('checkbox', { name: /stu/i })).not.toBeInTheDocument();
@@ -67,7 +67,7 @@ describe('AssignmentManagersModal', () => {
     await save();
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    expect(api.put).toHaveBeenCalledWith(expect.stringMatching(/\/assignments\/a-1\/managers$/), { userIds: ['am-2'] });
+    expect(api.put).toHaveBeenCalledWith(expect.stringMatching(/\/subjects\/s-1\/managers$/), { userIds: ['am-2'] });
   });
 
   it('warns before the last manager is removed, and still allows it', async () => {
@@ -104,7 +104,7 @@ describe('AssignmentManagersModal', () => {
   it('cannot save when the current managers failed to load', async () => {
     api.get.mockRejectedValue(new Error('network'));
     renderModal();
-    expect(await screen.findByText('Failed to load assignment managers')).toBeInTheDocument();
+    expect(await screen.findByText('Failed to load subject managers')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 

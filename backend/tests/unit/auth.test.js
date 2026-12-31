@@ -37,9 +37,6 @@ jest.mock('../../src/services/email', () => ({
 
 jest.mock('../../src/models/Subject', () => ({
   findForUser: jest.fn(),
-}));
-
-jest.mock('../../src/models/Assignment', () => ({
   findManagedBy: jest.fn(),
 }));
 
@@ -65,7 +62,6 @@ jest.mock('../../src/utils/logger', () => ({
 const User = require('../../src/models/User');
 const Role = require('../../src/models/Role');
 const Subject = require('../../src/models/Subject');
-const Assignment = require('../../src/models/Assignment');
 const UserGroup = require('../../src/models/UserGroup');
 const PasswordResetToken = require('../../src/models/PasswordResetToken');
 const { sendPasswordResetEmail } = require('../../src/services/email');
@@ -115,7 +111,7 @@ describe('Auth Routes', () => {
     // Default hierarchy enrichment mocks
     Subject.findForUser.mockResolvedValue([]);
     UserGroup.findMembershipsForUser.mockResolvedValue([]);
-    Assignment.findManagedBy.mockResolvedValue([]);
+    Subject.findManagedBy.mockResolvedValue([]);
   });
 
   describe('POST /auth/register', () => {
@@ -389,14 +385,11 @@ describe('Auth Routes', () => {
       expect(User.create).not.toHaveBeenCalled();
     });
 
-    it('rejects registration with assignment_manager role', async () => {
+    it('rejects registration with subject_manager role', async () => {
       const authRoutes = require('../../src/routes/auth');
       authRoutes(mockFastify, {});
 
-      await capturedHandlers['/auth/register'](
-        { body: { ...validRegisterBody, role: 'assignment_manager' } },
-        mockReply
-      );
+      await capturedHandlers['/auth/register']({ body: { ...validRegisterBody, role: 'subject_manager' } }, mockReply);
 
       expect(mockReply.code).toHaveBeenCalledWith(403);
       expect(mockReply.send).toHaveBeenCalledWith({
@@ -591,12 +584,12 @@ describe('Auth Routes', () => {
           studentId: 'S123',
           subjects: [{ id: SUBJECT_ID, name: 'Subject 1' }],
           memberships,
-          managedAssignments: [],
+          managedSubjects: [],
         },
       });
     });
 
-    it('includes managedAssignments for assignment_manager login', async () => {
+    it('includes managedSubjects for subject_manager login', async () => {
       const mockUser = {
         id: '00000000-0000-4000-8000-000000000002',
         username: 'manager',
@@ -605,28 +598,28 @@ describe('Auth Routes', () => {
         last_name: 'Ager',
         enabled: true,
         password_hash: 'hash',
-        role_name: 'assignment_manager',
+        role_name: 'subject_manager',
         student_id: null,
       };
       User.findByUsername.mockResolvedValue(mockUser);
       User.verifyPassword.mockResolvedValue(true);
-      const managed = [{ id: ASSIGNMENT_ID, name: 'Assignment 1', subject_id: SUBJECT_ID, subject_name: 'Subject 1' }];
-      Assignment.findManagedBy.mockResolvedValue(managed);
+      const managed = [{ id: SUBJECT_ID, name: 'Subject 1' }];
+      Subject.findManagedBy.mockResolvedValue(managed);
 
       const authRoutes = require('../../src/routes/auth');
       authRoutes(mockFastify, {});
 
       await capturedHandlers['/auth/login']({ body: { username: 'manager', password: 'correctpassword' } }, mockReply);
 
-      expect(Assignment.findManagedBy).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000002');
+      expect(Subject.findManagedBy).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000002');
       expect(mockReply.send).toHaveBeenCalledWith(
         expect.objectContaining({
-          user: expect.objectContaining({ role: 'assignment_manager', managedAssignments: managed }),
+          user: expect.objectContaining({ role: 'subject_manager', managedSubjects: managed }),
         })
       );
     });
 
-    it('does not query managed assignments for regular user login', async () => {
+    it('does not query managed subjects for regular user login', async () => {
       const mockUser = {
         id: '00000000-0000-4000-8000-000000000003',
         username: 'regular',
@@ -646,10 +639,10 @@ describe('Auth Routes', () => {
 
       await capturedHandlers['/auth/login']({ body: { username: 'regular', password: 'correctpassword' } }, mockReply);
 
-      expect(Assignment.findManagedBy).not.toHaveBeenCalled();
+      expect(Subject.findManagedBy).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith(
         expect.objectContaining({
-          user: expect.objectContaining({ managedAssignments: [] }),
+          user: expect.objectContaining({ managedSubjects: [] }),
         })
       );
     });
@@ -734,7 +727,7 @@ describe('Auth Routes', () => {
       expect(result).toBeUndefined();
     });
 
-    it('returns current user info enriched with subjects, memberships and managedAssignments', async () => {
+    it('returns current user info enriched with subjects, memberships and managedSubjects', async () => {
       const authRoutes = require('../../src/routes/auth');
       authRoutes(mockFastify, {});
 
@@ -785,12 +778,12 @@ describe('Auth Routes', () => {
           studentId: null,
           subjects: [{ id: SUBJECT_ID, name: 'Subject 1' }],
           memberships,
-          managedAssignments: [],
+          managedSubjects: [],
         },
       });
     });
 
-    it('includes managedAssignments for assignment_manager in /auth/me', async () => {
+    it('includes managedSubjects for subject_manager in /auth/me', async () => {
       const authRoutes = require('../../src/routes/auth');
       authRoutes(mockFastify, {});
 
@@ -800,20 +793,20 @@ describe('Auth Routes', () => {
         email: 'am@test.com',
         first_name: 'Man',
         last_name: 'Ager',
-        role_name: 'assignment_manager',
+        role_name: 'subject_manager',
         student_id: null,
       });
-      const managed = [{ id: ASSIGNMENT_ID, name: 'Assignment 1', subject_id: SUBJECT_ID, subject_name: 'Subject 1' }];
-      Assignment.findManagedBy.mockResolvedValue(managed);
+      const managed = [{ id: SUBJECT_ID, name: 'Subject 1' }];
+      Subject.findManagedBy.mockResolvedValue(managed);
 
       const request = { user: { id: '00000000-0000-4000-8000-000000000002' } };
       await capturedHandlers['/auth/me'](request, mockReply);
 
-      expect(Assignment.findManagedBy).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000002');
+      expect(Subject.findManagedBy).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000002');
       expect(mockReply.send).toHaveBeenCalledWith({
         user: expect.objectContaining({
-          role: 'assignment_manager',
-          managedAssignments: managed,
+          role: 'subject_manager',
+          managedSubjects: managed,
         }),
       });
     });

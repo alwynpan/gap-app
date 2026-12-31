@@ -70,4 +70,4 @@ body:
     id: context
     attributes:
       label: Additional Context
-      description: Any other information that might help — logs, screenshots, account role (Admin / Assignment Manager / User), etc.
+      description: Any other information that might help — logs, screenshots, account role (Admin / Subject Manager / User), etc.

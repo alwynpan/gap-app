@@ -106,7 +106,7 @@ function AppRoutes() {
       <Route
         path="/subjects"
         element={
-          <ProtectedRoute requireAssignmentManager>
+          <ProtectedRoute requireSubjectManager>
             <Subjects />
           </ProtectedRoute>
         }
@@ -114,7 +114,7 @@ function AppRoutes() {
       <Route
         path="/subjects/:subjectId"
         element={
-          <ProtectedRoute requireAssignmentManager>
+          <ProtectedRoute requireSubjectManager>
             <SubjectDetail />
           </ProtectedRoute>
         }
@@ -122,7 +122,7 @@ function AppRoutes() {
       <Route
         path="/subjects/:subjectId/assignments/:assignmentId"
         element={
-          <ProtectedRoute requireAssignmentManager>
+          <ProtectedRoute requireSubjectManager>
             <Groups />
           </ProtectedRoute>
         }
@@ -133,17 +133,17 @@ function AppRoutes() {
       <Route
         path="/groups/import"
         element={
-          <ProtectedRoute requireAssignmentManager>
+          <ProtectedRoute requireSubjectManager>
             <ImportGroupMappings />
           </ProtectedRoute>
         }
       />
 
-      {/* Admin/Assignment Manager Settings */}
+      {/* Admin/Subject Manager Settings */}
       <Route
         path="/settings"
         element={
-          <ProtectedRoute requireAssignmentManager>
+          <ProtectedRoute requireSubjectManager>
             <Settings />
           </ProtectedRoute>
         }

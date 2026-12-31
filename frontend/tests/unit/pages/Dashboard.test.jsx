@@ -37,20 +37,20 @@ function makeUser(overrides = {}) {
     studentId: 's1234567',
     subjects: [SUBJECT_1],
     memberships: [],
-    managedAssignments: [],
+    managedSubjects: [],
     ...overrides,
   };
 }
 
-function mockAuth({ user, isAdmin = false, isAssignmentManager = false, currentSubjectId = null }) {
+function mockAuth({ user, isAdmin = false, isSubjectManager = false, currentSubjectId = null }) {
   useAuth.mockReturnValue({
     user,
     logout: mockLogout,
     refreshUser: mockRefreshUser,
     isAdmin,
-    isAssignmentManager,
+    isSubjectManager,
     memberships: user?.memberships ?? [],
-    managedAssignmentIds: (user?.managedAssignments ?? []).map((a) => a.id),
+    managedSubjectIds: (user?.managedSubjects ?? []).map((s) => s.id),
     currentSubjectId,
     setCurrentSubject: mockSetCurrentSubject,
   });
@@ -123,7 +123,7 @@ describe('Dashboard page', () => {
       mockAuth({
         user: makeUser({ username: 'admin', role: 'admin', subjects: [] }),
         isAdmin: true,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
 
       renderDashboard();
@@ -138,7 +138,7 @@ describe('Dashboard page', () => {
       mockAuth({
         user: makeUser({ username: 'admin', role: 'admin', subjects: [] }),
         isAdmin: true,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
 
       renderDashboard();
@@ -151,11 +151,11 @@ describe('Dashboard page', () => {
       expect(screen.queryByRole('link', { name: /manage groups/i })).not.toBeInTheDocument();
     });
 
-    it('hides the Manage Users link for assignment managers and mentions user management in the Subjects card', () => {
+    it('hides the Manage Users link for subject managers and mentions user management in the Subjects card', () => {
       mockAuth({
-        user: makeUser({ username: 'manager', role: 'assignment_manager', subjects: [] }),
+        user: makeUser({ username: 'manager', role: 'subject_manager', subjects: [] }),
         isAdmin: false,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
 
       renderDashboard();
@@ -163,7 +163,7 @@ describe('Dashboard page', () => {
       // Manage Users is admin-only now
       expect(screen.queryByRole('link', { name: /^👥 Manage Users$/ })).not.toBeInTheDocument();
       expect(screen.queryAllByRole('link').some((l) => l.getAttribute('href') === '/users')).toBe(false);
-      // AM copy tweak: Subjects card mentions managing users within their subjects
+      // SM copy tweak: Subjects card mentions managing users within their subjects
       const subjectsLink = screen.getByRole('link', { name: /subjects & assignments/i });
       expect(subjectsLink).toHaveAttribute('href', '/subjects');
       expect(subjectsLink).toHaveTextContent(/manage users within your subjects/i);
@@ -173,7 +173,7 @@ describe('Dashboard page', () => {
       mockAuth({
         user: makeUser({ username: 'admin', role: 'admin', subjects: [] }),
         isAdmin: true,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
 
       renderDashboard();
@@ -293,7 +293,7 @@ describe('Dashboard page', () => {
       mockAuth({
         user: makeUser({ username: 'admin', role: 'admin', subjects: [SUBJECT_1] }),
         isAdmin: true,
-        isAssignmentManager: true,
+        isSubjectManager: true,
       });
       mockApi();
 

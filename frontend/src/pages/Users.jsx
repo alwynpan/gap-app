@@ -56,7 +56,7 @@ const renderSubjectNames = (u) => {
 };
 
 function Users() {
-  const { user, isAdmin, isAssignmentManager } = useAuth();
+  const { user, isAdmin, isSubjectManager } = useAuth();
   const navigate = useNavigate();
   const [users, setUsers] = useState([]);
   const [subjects, setSubjects] = useState([]);
@@ -148,8 +148,8 @@ function Users() {
         assignmentId: createSelection.assignmentId,
         groupId: createSelection.groupId,
       }),
-      ...(newUser.role === 'assignment_manager' &&
-        createSelection.assignmentId && { assignmentIds: [createSelection.assignmentId] }),
+      ...(newUser.role === 'subject_manager' &&
+        createSelection.subjectId && { managedSubjectIds: [createSelection.subjectId] }),
     };
 
     const { data: body, error: validationError } = parseBody(createUserSchema, candidate);
@@ -171,7 +171,7 @@ function Users() {
         ...(body.subjectIds && { subjectIds: body.subjectIds }),
         ...(body.assignmentId && { assignmentId: body.assignmentId }),
         ...(body.groupId && { groupId: body.groupId }),
-        ...(body.assignmentIds && { assignmentIds: body.assignmentIds }),
+        ...(body.managedSubjectIds && { managedSubjectIds: body.managedSubjectIds }),
       });
       showSuccess('User created successfully');
       if (res.data?.warning) {
@@ -451,7 +451,7 @@ function Users() {
     return true;
   });
 
-  const adminUsers = filteredUsers.filter((u) => u.role_name === 'admin' || u.role_name === 'assignment_manager');
+  const adminUsers = filteredUsers.filter((u) => u.role_name === 'admin' || u.role_name === 'subject_manager');
   const noSubjectUsers = filteredUsers.filter((u) => u.role_name === 'user' && (u.subjects || []).length === 0);
   const subjectUsers = filteredUsers.filter((u) => u.role_name === 'user' && (u.subjects || []).length > 0);
 
@@ -529,7 +529,7 @@ function Users() {
                   className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full whitespace-nowrap ${
                     u.role_name === 'admin'
                       ? 'bg-red-100 text-red-800'
-                      : u.role_name === 'assignment_manager'
+                      : u.role_name === 'subject_manager'
                         ? 'bg-blue-100 text-blue-800'
                         : 'bg-green-100 text-green-800'
                   }`}
@@ -538,7 +538,7 @@ function Users() {
                 </span>
               </td>
               <td className="px-6 py-4 overflow-hidden">
-                {u.role_name === 'admin' || u.role_name === 'assignment_manager' ? (
+                {u.role_name === 'admin' || u.role_name === 'subject_manager' ? (
                   <div className="text-sm">&nbsp;</div>
                 ) : (
                   <div className="text-sm text-gray-900 truncate" title={membershipLines(u).join('\n')}>
@@ -576,8 +576,8 @@ function Users() {
                       </span>
                     </div>
                   )}
-                  {/* Assign Group opens the modal; admins and assignment managers only (backend enforces AM scope) */}
-                  {(isAdmin || isAssignmentManager) && u.role_name === 'user' && (
+                  {/* Assign Group opens the modal; admins and subject managers only (backend enforces SM scope) */}
+                  {(isAdmin || isSubjectManager) && u.role_name === 'user' && (
                     <div className="relative group">
                       <button
                         onClick={() => setAssignModalUser(u)}
@@ -710,7 +710,7 @@ function Users() {
                 <Download className="h-4 w-4" />
                 Export All
               </button>
-              {isAssignmentManager && (
+              {isSubjectManager && (
                 <button
                   onClick={() => navigate('/users/import')}
                   className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors text-sm"
@@ -719,7 +719,7 @@ function Users() {
                   Import Users
                 </button>
               )}
-              {isAssignmentManager &&
+              {isSubjectManager &&
                 (() => {
                   const pendingCount =
                     selectedIds.size > 0
@@ -792,7 +792,7 @@ function Users() {
             >
               <option value="">All Roles</option>
               <option value="admin">Admin</option>
-              <option value="assignment_manager">Assignment Manager</option>
+              <option value="subject_manager">Subject Manager</option>
               <option value="user">User</option>
             </select>
             <select
@@ -937,7 +937,7 @@ function Users() {
                 className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
               >
                 <option value="user">User</option>
-                <option value="assignment_manager">Assignment Manager</option>
+                <option value="subject_manager">Subject Manager</option>
                 {isAdmin && <option value="admin">Admin</option>}
               </select>
             </div>
@@ -965,19 +965,27 @@ function Users() {
                 />
               </>
             )}
-            {newUser.role === 'assignment_manager' && (
-              <>
-                <p className="mb-2 text-xs text-gray-500">
-                  Optionally scope the manager to an assignment (pick a subject to narrow the list).
-                </p>
-                <CascadingAssignmentSelect
-                  subjects={subjects}
-                  value={createSelection}
-                  onChange={setCreateSelection}
-                  showGroup={false}
+            {newUser.role === 'subject_manager' && (
+              <div className="mb-3">
+                <label htmlFor="managedSubject" className="block text-sm font-medium text-gray-700 mb-1">
+                  Subject to manage (Optional)
+                </label>
+                <select
+                  id="managedSubject"
+                  value={createSelection.subjectId}
+                  onChange={(e) => setCreateSelection({ ...emptySelection, subjectId: e.target.value })}
                   disabled={creating}
-                />
-              </>
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                >
+                  <option value="">Select subject</option>
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs text-gray-500">You can choose more subjects later on each subject page.</p>
+              </div>
             )}
             <div className="mb-3 text-sm text-gray-500 bg-blue-50 border border-blue-200 rounded-md px-3 py-2">
               The user will need to set a password via email before they can log in.
@@ -1114,7 +1122,7 @@ function Users() {
                   className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-500"
                 >
                   <option value="user">User</option>
-                  <option value="assignment_manager">Assignment Manager</option>
+                  <option value="subject_manager">Subject Manager</option>
                   <option value="admin">Admin</option>
                 </select>
                 {editingUser.roleName !== 'user' && editingUser.memberships.length > 0 && (

@@ -5,8 +5,8 @@ describe('formatRoleName', () => {
     expect(formatRoleName('admin')).toBe('Admin');
   });
 
-  it('formats "assignment_manager" as "Assignment Manager"', () => {
-    expect(formatRoleName('assignment_manager')).toBe('Assignment Manager');
+  it('formats "subject_manager" as "Subject Manager"', () => {
+    expect(formatRoleName('subject_manager')).toBe('Subject Manager');
   });
 
   it('formats "user" as "User"', () => {

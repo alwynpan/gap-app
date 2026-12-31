@@ -10,7 +10,7 @@ jest.mock('../../../src/context/AuthContext.jsx', () => ({
   useAuth: jest.fn(() => ({
     user: { id: 'u1', username: 'admin', role: 'admin' },
     isAdmin: true,
-    isAssignmentManager: true,
+    isSubjectManager: true,
   })),
 }));
 
@@ -482,7 +482,7 @@ describe('ImportUsers page', () => {
       expect(await screen.findByText('1 imported · 1 existing added · 0 already in subject')).toBeInTheDocument();
     });
 
-    it.each(['admin', 'assignment_manager'])('cannot import a file that holds only a %s account', async (role_name) => {
+    it.each(['admin', 'subject_manager'])('cannot import a file that holds only a %s account', async (role_name) => {
       await goToPreview({
         existingUsers: [{ username: 'jdoe', email: 'jdoe@test.com', role_name }],
         csv: 'username,email,firstName,lastName\njdoe,jdoe@test.com,John,Doe',

@@ -157,7 +157,7 @@ class UserGroup {
    * @param {string} userId
    * @param {string} groupId
    * @param {{replace?: boolean, enforcePolicy?: boolean}} [options]
-   *   replace=true (admin/AM reassignment) swaps an existing membership;
+   *   replace=true (admin/manager reassignment) swaps an existing membership;
    *   replace=false (self-service join) rejects with 409 if one exists.
    *   enforcePolicy=true (self-service) re-checks the assignment's join lock and
    *   the group's enabled flag from the LOCKED rows, so a lock or disable that
@@ -214,7 +214,7 @@ class UserGroup {
       // role change, so a promotion cannot leave staff holding a new seat.
       const roleName = await Role.lockUserRole(client, userId);
       if (roleName !== null && roleName !== 'user') {
-        const err = new Error('Admins and Assignment Managers cannot be assigned to a group');
+        const err = new Error('Admins and Subject Managers cannot be assigned to a group');
         err.statusCode = 403;
         throw err;
       }

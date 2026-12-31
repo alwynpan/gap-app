@@ -16,15 +16,15 @@ const MAX_BULK_DELETE = 2000;
 /**
  * Whether the caller may leave a group while the assignment is locked.
  *
- * Scoped, not role-wide: an AM who does not manage THIS assignment must obey
- * its lock, exactly like a student.
+ * Scoped, not role-wide: a manager who does not manage THIS subject must obey
+ * its locks, exactly like a student.
  */
-async function isLockExempt(request, assignmentId) {
+async function isLockExempt(request, subjectId) {
   const { role, id: userId } = request.user;
   if (role === 'admin') {
     return true;
   }
-  return role === 'assignment_manager' && Assignment.isManager(userId, assignmentId);
+  return role === 'subject_manager' && Subject.isManager(subjectId, userId);
 }
 
 /**
@@ -47,7 +47,7 @@ async function assertJoinUnlocked(reply, assignmentId) {
 }
 
 async function groupsRoutes(fastify, _options) {
-  // Get group by ID (admin, subject members, or managing assignment managers)
+  // Get group by ID (admin, subject members, or managers of the subject)
   fastify.get(
     '/groups/:id',
     {
@@ -69,14 +69,14 @@ async function groupsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Group not found' });
         }
 
-        // Scope: admin, subject member, or assignment manager of the parent assignment
+        // Scope: admin, subject member, or manager of the subject
         const user = request.user;
         let allowed = user.role === 'admin';
         if (!allowed) {
           allowed = await Subject.isMember(group.subject_id, user.id);
         }
-        if (!allowed && user.role === 'assignment_manager') {
-          allowed = await Assignment.isManager(user.id, group.assignment_id);
+        if (!allowed && user.role === 'subject_manager') {
+          allowed = await Subject.isManager(group.subject_id, user.id);
         }
         if (!allowed) {
           return reply.code(403).send({ error: 'Forbidden: You do not have access to this group' });
@@ -108,7 +108,7 @@ async function groupsRoutes(fastify, _options) {
     }
   );
 
-  // Create new group (admin or managing assignment manager)
+  // Create new group (admin or a manager of the subject)
   fastify.post(
     '/groups',
     {
@@ -132,7 +132,7 @@ async function groupsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Assignment not found' });
         }
 
-        const allowed = await fastify.assertManagesAssignment(request, reply, assignmentId);
+        const allowed = await fastify.assertManagesSubject(request, reply, assignment.subject_id);
         if (!allowed) {
           return reply;
         }
@@ -167,7 +167,7 @@ async function groupsRoutes(fastify, _options) {
     }
   );
 
-  // Bulk create groups (admin or managing assignment manager)
+  // Bulk create groups (admin or a manager of the subject)
   fastify.post(
     '/groups/bulk',
     {
@@ -191,7 +191,7 @@ async function groupsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Assignment not found' });
         }
 
-        const allowed = await fastify.assertManagesAssignment(request, reply, assignmentId);
+        const allowed = await fastify.assertManagesSubject(request, reply, assignment.subject_id);
         if (!allowed) {
           return reply;
         }
@@ -235,7 +235,7 @@ async function groupsRoutes(fastify, _options) {
     }
   );
 
-  // Update group (admin or managing assignment manager)
+  // Update group (admin or a manager of the subject)
   fastify.put(
     '/groups/:id',
     {
@@ -257,7 +257,7 @@ async function groupsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Group not found' });
         }
 
-        const allowed = await fastify.assertManagesAssignment(request, reply, group.assignment_id);
+        const allowed = await fastify.assertManagesSubject(request, reply, group.subject_id);
         if (!allowed) {
           return reply;
         }
@@ -308,7 +308,7 @@ async function groupsRoutes(fastify, _options) {
     }
   );
 
-  // Bulk delete groups (admin, or assignment manager for assignments they manage)
+  // Bulk delete groups (admin, or a manager for subjects they manage)
   fastify.delete(
     '/groups/bulk',
     {
@@ -316,7 +316,7 @@ async function groupsRoutes(fastify, _options) {
         if (!request.user) {
           return reply.code(401).send({ error: 'Unauthorized' });
         }
-        const allowed = await fastify.requireAssignmentManager(request, reply);
+        const allowed = await fastify.requireSubjectManager(request, reply);
         if (!allowed) {
           return reply;
         }
@@ -337,13 +337,12 @@ async function groupsRoutes(fastify, _options) {
 
         const uniqueIds = [...new Set(ids)];
 
-        // Assignment managers may only delete groups of assignments they manage
+        // Subject managers may only delete groups of subjects they manage
         if (request.user.role !== 'admin') {
           const groups = await Group.findByIds(uniqueIds);
-          const assignmentIds = [...new Set(groups.map((g) => g.assignment_id))];
-          for (const assignmentId of assignmentIds) {
-            if (!(await Assignment.isManager(request.user.id, assignmentId))) {
-              return reply.code(403).send({ error: 'Forbidden: You do not manage this assignment' });
+          for (const subjectId of new Set(groups.map((g) => g.subject_id))) {
+            if (!(await fastify.assertManagesSubject(request, reply, subjectId))) {
+              return reply;
             }
           }
         }
@@ -357,7 +356,7 @@ async function groupsRoutes(fastify, _options) {
     }
   );
 
-  // Delete group (admin or managing assignment manager)
+  // Delete group (admin or a manager of the subject)
   fastify.delete(
     '/groups/:id',
     {
@@ -379,7 +378,7 @@ async function groupsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Group not found' });
         }
 
-        const allowed = await fastify.assertManagesAssignment(request, reply, group.assignment_id);
+        const allowed = await fastify.assertManagesSubject(request, reply, group.subject_id);
         if (!allowed) {
           return reply;
         }
@@ -468,7 +467,7 @@ async function groupsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Group not found' });
         }
 
-        const exempt = await isLockExempt(request, group.assignment_id);
+        const exempt = await isLockExempt(request, group.subject_id);
         const unlocked = exempt || (await assertJoinUnlocked(reply, group.assignment_id));
         if (!unlocked) {
           return reply;

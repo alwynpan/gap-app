@@ -6,7 +6,7 @@ import Header from '../components/Header.jsx';
 import IconBtn from '../components/IconBtn.jsx';
 import TypedDeleteConfirmModal from '../components/TypedDeleteConfirmModal.jsx';
 import SubjectMembersSection from '../components/SubjectMembersSection.jsx';
-import AssignmentManagersModal from '../components/AssignmentManagersModal.jsx';
+import SubjectManagersModal from '../components/SubjectManagersModal.jsx';
 import { Trash2, UserCog } from 'lucide-react';
 import { parseBody, createAssignmentSchema } from '../utils/schemas.js';
 import { API_BASE } from '../config.js';
@@ -14,7 +14,7 @@ import Modal from '../components/Modal.jsx';
 
 function SubjectDetailContent() {
   const { subjectId } = useParams();
-  const { isAdmin, user } = useAuth();
+  const { isAdmin, managedSubjectIds } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -35,8 +35,7 @@ function SubjectDetailContent() {
   const [deleteModal, setDeleteModal] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Managers modal — holds the assignment being edited
-  const [managersModal, setManagersModal] = useState(null);
+  const [showManagersModal, setShowManagersModal] = useState(false);
 
   const successTimeoutRef = useRef(null);
   const errorTimeoutRef = useRef(null);
@@ -126,9 +125,7 @@ function SubjectDetailContent() {
     }
   };
 
-  // Admins manage every subject; assignment managers only manage subjects where
-  // they manage at least one assignment (managedAssignments rows carry subject_id).
-  const canManage = isAdmin || (user?.managedAssignments || []).some((a) => a.subject_id === subject?.id);
+  const canManage = isAdmin || managedSubjectIds.includes(subjectId);
 
   if (loading) {
     return (
@@ -178,12 +175,21 @@ function SubjectDetailContent() {
               <p className="text-gray-600 mt-1">Assignments in this subject</p>
             </div>
             {isAdmin && (
-              <button
-                onClick={() => setShowCreateModal(true)}
-                className="px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 transition-colors"
-              >
-                + Create Assignment
-              </button>
+              <div className="flex flex-wrap justify-end gap-3">
+                <button
+                  onClick={() => setShowManagersModal(true)}
+                  className="px-4 py-2 flex items-center gap-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors"
+                >
+                  <UserCog className="h-4 w-4" aria-hidden="true" />
+                  Managers
+                </button>
+                <button
+                  onClick={() => setShowCreateModal(true)}
+                  className="px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 transition-colors"
+                >
+                  + Create Assignment
+                </button>
+              </div>
             )}
           </div>
 
@@ -251,13 +257,6 @@ function SubjectDetailContent() {
                         {isAdmin && (
                           <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                             <IconBtn
-                              label="Assignment Managers"
-                              onClick={() => setManagersModal(assignment)}
-                              className="text-gray-500 hover:text-gray-700 hover:bg-gray-100"
-                            >
-                              <UserCog className="h-4 w-4" />
-                            </IconBtn>
-                            <IconBtn
                               label="Delete Assignment"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -278,14 +277,7 @@ function SubjectDetailContent() {
           )}
 
           {/* Members section — visible only to admins and managers of this subject */}
-          {subject && canManage && (
-            <SubjectMembersSection
-              subject={subject}
-              isAdmin={isAdmin}
-              canManage={canManage}
-              managedAssignmentIds={(user?.managedAssignments || []).map((a) => a.id)}
-            />
-          )}
+          {subject && canManage && <SubjectMembersSection subject={subject} isAdmin={isAdmin} canManage={canManage} />}
         </div>
       </main>
 
@@ -329,14 +321,13 @@ function SubjectDetailContent() {
         </Modal>
       )}
 
-      {/* Assignment Managers Modal */}
-      {managersModal && (
-        <AssignmentManagersModal
-          assignment={managersModal}
-          onClose={() => setManagersModal(null)}
+      {showManagersModal && (
+        <SubjectManagersModal
+          subject={subject}
+          onClose={() => setShowManagersModal(false)}
           onSaved={() => {
-            setManagersModal(null);
-            showSuccess('Assignment managers updated successfully');
+            setShowManagersModal(false);
+            showSuccess('Subject managers updated successfully');
           }}
         />
       )}

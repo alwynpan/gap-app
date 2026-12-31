@@ -108,11 +108,11 @@ describe('RBAC Middleware', () => {
     expect(fastify.decorate).toHaveBeenCalledWith('requireAdmin', expect.any(Function));
   });
 
-  it('decorates with requireAssignmentManager', async () => {
+  it('decorates with requireSubjectManager', async () => {
     const rbacPlugin = require('../../src/middleware/rbac');
     await rbacPlugin(fastify, {});
 
-    expect(fastify.decorate).toHaveBeenCalledWith('requireAssignmentManager', expect.any(Function));
+    expect(fastify.decorate).toHaveBeenCalledWith('requireSubjectManager', expect.any(Function));
   });
 
   it('checkRole rejects unauthenticated', async () => {
@@ -158,47 +158,43 @@ describe('RBAC Middleware', () => {
     const checkRole = fastify.decorate.mock.calls.find((call) => call[0] === 'checkRole')[1];
     const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
 
-    const result = await checkRole({ user: { role: 'assignment_manager' } }, mockReply, ['assignment_manager']);
+    const result = await checkRole({ user: { role: 'subject_manager' } }, mockReply, ['subject_manager']);
 
     expect(result).toBe(true);
     expect(mockReply.code).not.toHaveBeenCalled();
   });
 
-  it('requireAssignmentManager allows assignment_manager', async () => {
+  it('requireSubjectManager allows subject_manager', async () => {
     const rbacPlugin = require('../../src/middleware/rbac');
     fastify.checkRole = jest.fn().mockResolvedValue(true);
     await rbacPlugin(fastify, {});
 
-    const requireAssignmentManager = fastify.decorate.mock.calls.find(
-      (call) => call[0] === 'requireAssignmentManager'
-    )[1];
+    const requireSubjectManager = fastify.decorate.mock.calls.find((call) => call[0] === 'requireSubjectManager')[1];
     const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
 
-    const result = await requireAssignmentManager({ user: { role: 'assignment_manager' } }, mockReply);
+    const result = await requireSubjectManager({ user: { role: 'subject_manager' } }, mockReply);
 
     expect(result).toBe(true);
-    expect(fastify.checkRole).toHaveBeenCalledWith({ user: { role: 'assignment_manager' } }, mockReply, [
-      'assignment_manager',
+    expect(fastify.checkRole).toHaveBeenCalledWith({ user: { role: 'subject_manager' } }, mockReply, [
+      'subject_manager',
       'admin',
     ]);
   });
 
-  it('requireAssignmentManager allows admin', async () => {
+  it('requireSubjectManager allows admin', async () => {
     const rbacPlugin = require('../../src/middleware/rbac');
     fastify.checkRole = jest.fn().mockResolvedValue(true);
     await rbacPlugin(fastify, {});
 
-    const requireAssignmentManager = fastify.decorate.mock.calls.find(
-      (call) => call[0] === 'requireAssignmentManager'
-    )[1];
+    const requireSubjectManager = fastify.decorate.mock.calls.find((call) => call[0] === 'requireSubjectManager')[1];
     const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
 
-    const result = await requireAssignmentManager({ user: { role: 'admin' } }, mockReply);
+    const result = await requireSubjectManager({ user: { role: 'admin' } }, mockReply);
 
     expect(result).toBe(true);
   });
 
-  it('requireAssignmentManager denies user', async () => {
+  it('requireSubjectManager denies user', async () => {
     const rbacPlugin = require('../../src/middleware/rbac');
     fastify.checkRole = jest.fn().mockImplementation((request, reply, roles) => {
       reply.code(403).send({ error: 'Forbidden' });
@@ -206,12 +202,10 @@ describe('RBAC Middleware', () => {
     });
     await rbacPlugin(fastify, {});
 
-    const requireAssignmentManager = fastify.decorate.mock.calls.find(
-      (call) => call[0] === 'requireAssignmentManager'
-    )[1];
+    const requireSubjectManager = fastify.decorate.mock.calls.find((call) => call[0] === 'requireSubjectManager')[1];
     const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
 
-    await requireAssignmentManager({ user: { role: 'user' } }, mockReply);
+    await requireSubjectManager({ user: { role: 'user' } }, mockReply);
 
     expect(mockReply.code).toHaveBeenCalledWith(403);
   });
@@ -246,73 +240,71 @@ describe('RBAC Middleware', () => {
     expect(mockReply.code).toHaveBeenCalledWith(403);
   });
 
-  describe('assertManagesAssignment', () => {
-    const ASSIGNMENT_ID = 'a0000000-0000-0000-0000-000000000001';
+  describe('assertManagesSubject', () => {
+    const SUBJECT_ID = 'a0000000-0000-0000-0000-000000000001';
     const USER_ID = 'u0000000-0000-0000-0000-000000000001';
 
     const setup = async (isManagerResult) => {
-      jest.doMock('../../src/models/Assignment', () => ({
+      jest.doMock('../../src/models/Subject', () => ({
         isManager: jest.fn().mockResolvedValue(isManagerResult),
       }));
-      const Assignment = require('../../src/models/Assignment');
+      const Subject = require('../../src/models/Subject');
       const rbacPlugin = require('../../src/middleware/rbac');
       await rbacPlugin(fastify, {});
-      const assertManagesAssignment = fastify.decorate.mock.calls.find(
-        (call) => call[0] === 'assertManagesAssignment'
-      )[1];
+      const assertManagesSubject = fastify.decorate.mock.calls.find((call) => call[0] === 'assertManagesSubject')[1];
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      return { assertManagesAssignment, mockReply, Assignment };
+      return { assertManagesSubject, mockReply, Subject };
     };
 
     afterEach(() => {
-      jest.dontMock('../../src/models/Assignment');
+      jest.dontMock('../../src/models/Subject');
     });
 
     it('is registered as a decorator', async () => {
-      const { assertManagesAssignment } = await setup(false);
-      expect(assertManagesAssignment).toEqual(expect.any(Function));
+      const { assertManagesSubject } = await setup(false);
+      expect(assertManagesSubject).toEqual(expect.any(Function));
     });
 
     it('returns 401 for unauthenticated requests', async () => {
-      const { assertManagesAssignment, mockReply } = await setup(false);
+      const { assertManagesSubject, mockReply } = await setup(false);
 
-      const result = await assertManagesAssignment({ user: null }, mockReply, ASSIGNMENT_ID);
+      const result = await assertManagesSubject({ user: null }, mockReply, SUBJECT_ID);
 
       expect(result).toBe(false);
       expect(mockReply.code).toHaveBeenCalledWith(401);
     });
 
     it('allows admin without consulting the manager table', async () => {
-      const { assertManagesAssignment, mockReply, Assignment } = await setup(false);
+      const { assertManagesSubject, mockReply, Subject } = await setup(false);
 
-      const result = await assertManagesAssignment({ user: { id: USER_ID, role: 'admin' } }, mockReply, ASSIGNMENT_ID);
+      const result = await assertManagesSubject({ user: { id: USER_ID, role: 'admin' } }, mockReply, SUBJECT_ID);
 
       expect(result).toBe(true);
-      expect(Assignment.isManager).not.toHaveBeenCalled();
+      expect(Subject.isManager).not.toHaveBeenCalled();
       expect(mockReply.code).not.toHaveBeenCalled();
     });
 
-    it('allows an assignment manager who manages the assignment', async () => {
-      const { assertManagesAssignment, mockReply, Assignment } = await setup(true);
+    it('allows a subject manager who manages the subject', async () => {
+      const { assertManagesSubject, mockReply, Subject } = await setup(true);
 
-      const result = await assertManagesAssignment(
-        { user: { id: USER_ID, role: 'assignment_manager' } },
+      const result = await assertManagesSubject(
+        { user: { id: USER_ID, role: 'subject_manager' } },
         mockReply,
-        ASSIGNMENT_ID
+        SUBJECT_ID
       );
 
       expect(result).toBe(true);
-      expect(Assignment.isManager).toHaveBeenCalledWith(USER_ID, ASSIGNMENT_ID);
+      expect(Subject.isManager).toHaveBeenCalledWith(SUBJECT_ID, USER_ID);
       expect(mockReply.code).not.toHaveBeenCalled();
     });
 
-    it('returns 403 for an assignment manager who does not manage the assignment', async () => {
-      const { assertManagesAssignment, mockReply } = await setup(false);
+    it('returns 403 for a subject manager who does not manage the subject', async () => {
+      const { assertManagesSubject, mockReply } = await setup(false);
 
-      const result = await assertManagesAssignment(
-        { user: { id: USER_ID, role: 'assignment_manager' } },
+      const result = await assertManagesSubject(
+        { user: { id: USER_ID, role: 'subject_manager' } },
         mockReply,
-        ASSIGNMENT_ID
+        SUBJECT_ID
       );
 
       expect(result).toBe(false);
@@ -320,12 +312,12 @@ describe('RBAC Middleware', () => {
     });
 
     it('returns 403 for a plain user regardless of the manager table', async () => {
-      const { assertManagesAssignment, mockReply, Assignment } = await setup(true);
+      const { assertManagesSubject, mockReply, Subject } = await setup(true);
 
-      const result = await assertManagesAssignment({ user: { id: USER_ID, role: 'user' } }, mockReply, ASSIGNMENT_ID);
+      const result = await assertManagesSubject({ user: { id: USER_ID, role: 'user' } }, mockReply, SUBJECT_ID);
 
       expect(result).toBe(false);
-      expect(Assignment.isManager).not.toHaveBeenCalled();
+      expect(Subject.isManager).not.toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(403);
     });
   });

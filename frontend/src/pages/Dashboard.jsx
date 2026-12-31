@@ -56,7 +56,7 @@ function Dashboard() {
   const {
     user,
     isAdmin,
-    isAssignmentManager,
+    isSubjectManager,
     refreshUser,
     memberships = [],
     currentSubjectId,
@@ -70,7 +70,7 @@ function Dashboard() {
   const [groupSuccess, setGroupSuccess] = useState('');
   const [joiningGroup, setJoiningGroup] = useState(false);
   const [leavingGroup, setLeavingGroup] = useState(false);
-  const isNormalUser = !isAdmin && !isAssignmentManager;
+  const isNormalUser = !isAdmin && !isSubjectManager;
   const subjects = useMemo(() => user?.subjects ?? [], [user]);
   // The one subject whose card is shown; single-subject users land straight on theirs.
   const selectedSubject = useMemo(() => {
@@ -405,8 +405,8 @@ function Dashboard() {
             </div>
           </div>
 
-          {/* Admin/Assignment Manager Links */}
-          {(isAdmin || isAssignmentManager) && (
+          {/* Admin/Subject Manager Links */}
+          {(isAdmin || isSubjectManager) && (
             <div className="bg-white overflow-hidden shadow rounded-lg mb-6">
               <div className="px-4 py-5 sm:p-6">
                 <h3 className="text-lg font-medium text-gray-900 mb-4">Administration</h3>
@@ -419,7 +419,7 @@ function Dashboard() {
                       👥 Manage Users
                     </Link>
                   )}
-                  {isAssignmentManager && (
+                  {isSubjectManager && (
                     <Link
                       to="/subjects"
                       className="block w-full text-left px-4 py-2 bg-primary-50 text-primary-700 rounded-md hover:bg-primary-100 transition-colors"
