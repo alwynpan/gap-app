@@ -82,6 +82,17 @@ describe('Assignment Model', () => {
       expect(result).toEqual(row);
     });
 
+    it('saves nothing when the subject is gone', async () => {
+      pool.query.mockResolvedValue({ rows: [] });
+
+      await expect(Assignment.create(SUBJECT_ID, 'A1', AUDIT)).rejects.toMatchObject({
+        message: 'Subject not found',
+        statusCode: 404,
+      });
+      expect(pool.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT'), expect.anything());
+      expect(pool.query).toHaveBeenLastCalledWith('ROLLBACK');
+    });
+
     it('propagates unique-constraint errors', async () => {
       const err = new Error('duplicate');
       err.code = '23505';

@@ -56,10 +56,10 @@ backend/
 | `subjects.test.js`    |    68 | Subject CRUD, managers, enrolment, per-subject suspension, cascade deletion  |
 | `auth.test.js`        |    34 | Login, registration, password reset, principal revocation                    |
 | `migrations.test.js`  |    12 | Legacy pre-UUID database upgrade and convergence with a fresh install        |
-| `concurrency.test.js` |    33 | Overlapping placements, deletions, admin and manager changes, password links |
+| `concurrency.test.js` |    41 | Overlapping placements, deletions, admin and manager changes, password links |
 | `audit.test.js`       |   101 | History of changes: one case per route that changes data, and clean-up       |
 | `server.test.js`      |     1 | Health check used by the production Docker image                             |
-| **Total**             |   470 |                                                                              |
+| **Total**             |   478 |                                                                              |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 

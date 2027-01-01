@@ -156,10 +156,12 @@ concurrent joins both saw stale capacity and exceeded `max_members`. Other write
 in the same order: `Subject.setMemberEnabled` and `Subject.removeUser` take `users` (subject-manager callers only) then
 `user_subjects`, and `Group.updateWithCapacityCheck` takes only `groups`. `Subject.setManagers` takes the `subjects` row
 (FOR UPDATE, so two replacements cannot merge), then `users` (FOR SHARE, so a chosen manager cannot lose the role
-meanwhile), then the manager rows; `Subject.addManagedSubjects` follows the same order. Deletions follow the full order:
-`subjects`, `assignments`, `users`, `user_subjects`, `groups`, `user_groups`, `subject_managers`. They delete
-memberships, seats and manager rows themselves instead of leaving them to the cascade, which keeps that order and gives
-the history exact counts.
+meanwhile), then the manager rows; `Subject.addManagedSubjects` follows the same order. `Assignment.create`,
+`Group.bulkCreate` and `Subject.addUsers` first lock the parent rows (FOR KEY SHARE, as the foreign key check does), so
+a parent deleted after the route's own check gives 404, or 400 for an account, instead of a foreign key error. Deletions
+follow the full order: `subjects`, `assignments`, `users`, `user_subjects`, `groups`, `user_groups`, `subject_managers`.
+They delete memberships, seats and manager rows themselves instead of leaving them to the cascade, which keeps that
+order and gives the history exact counts.
 
 History of changes (`audit_log`, migration 020): every change to an account, subject, assignment, group or membership
 writes a row in the same transaction, so neither is saved without the other. A route with several steps (create a

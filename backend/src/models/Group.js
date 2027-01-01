@@ -212,9 +212,15 @@ class Group {
    * @param {Array<{name: string, enabled: boolean, maxMembers: number|null}>} groups
    * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<Array>} The inserted rows.
+   * @throws {Error} statusCode 404 when the assignment is gone.
    */
   static bulkCreate(assignmentId, groups, audit) {
     return withTransaction(async (client) => {
+      // The assignment may have been deleted since the caller checked it
+      const assignment = await client.query('SELECT 1 FROM assignments WHERE id = $1 FOR KEY SHARE', [assignmentId]);
+      if (assignment.rows.length === 0) {
+        throw Object.assign(new Error('Assignment not found'), { statusCode: 404 });
+      }
       const created = [];
       for (const { name, enabled, maxMembers } of groups) {
         const result = await client.query(

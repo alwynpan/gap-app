@@ -208,10 +208,11 @@ describe('Subject Model', () => {
       pool.connect.mockResolvedValue(mockClient);
     });
 
-    /** BEGIN, INSERT ... RETURNING, classify, COMMIT. */
-    const queue = ({ insertedIds = [], classified = [] }) => {
+    const queue = ({ users, insertedIds = [], classified = [] }) => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock subject
+        .mockResolvedValueOnce({ rows: Array(users).fill({}) }) // lock users
         .mockResolvedValueOnce({ rows: insertedIds.map((id) => ({ user_id: id })) })
         .mockResolvedValueOnce({ rows: classified })
         .mockResolvedValueOnce({}); // COMMIT
@@ -219,6 +220,7 @@ describe('Subject Model', () => {
 
     it('bulk-inserts memberships and reports what actually happened', async () => {
       queue({
+        users: 4,
         insertedIds: ['u1'],
         classified: [
           { user_id: 'u1', enabled: true }, // just inserted
@@ -230,19 +232,19 @@ describe('Subject Model', () => {
 
       const result = await Subject.addUsers(SUBJECT_ID, ['u1', 'u2', 'u3', 'u4'], AUDIT);
 
-      expect(mockClient.query.mock.calls[1][0]).toContain('ON CONFLICT (user_id, subject_id) DO NOTHING');
+      expect(mockClient.query.mock.calls[3][0]).toContain('ON CONFLICT (user_id, subject_id) DO NOTHING');
       expect(result).toEqual({ added: 1, alreadyEnrolled: 1, suspended: 2 });
     });
 
     // Classification must be a LATER statement so it sees rows another
     // transaction committed after this one's snapshot was taken.
     it('classifies in a separate statement from the insert', async () => {
-      queue({ insertedIds: [], classified: [{ user_id: 'u1', enabled: true }] });
+      queue({ users: 1, insertedIds: [], classified: [{ user_id: 'u1', enabled: true }] });
 
       await Subject.addUsers(SUBJECT_ID, ['u1'], AUDIT);
 
-      const insertSql = mockClient.query.mock.calls[1][0];
-      const classifySql = mockClient.query.mock.calls[2][0];
+      const insertSql = mockClient.query.mock.calls[3][0];
+      const classifySql = mockClient.query.mock.calls[4][0];
       expect(insertSql).toContain('INSERT INTO user_subjects');
       expect(classifySql).toContain('SELECT us.user_id, us.enabled');
       expect(classifySql).not.toContain('INSERT');
@@ -250,7 +252,7 @@ describe('Subject Model', () => {
 
     // Re-enabling is a deliberate staff action, so this must never flip enabled.
     it('does not re-enable a suspended membership', async () => {
-      queue({ insertedIds: [], classified: [{ user_id: 'u1', enabled: false }] });
+      queue({ users: 1, insertedIds: [], classified: [{ user_id: 'u1', enabled: false }] });
 
       const result = await Subject.addUsers(SUBJECT_ID, ['u1'], AUDIT);
 
@@ -260,8 +262,37 @@ describe('Subject Model', () => {
       expect(result).toEqual({ added: 0, alreadyEnrolled: 0, suspended: 1 });
     });
 
+    // An import lists the same student twice when two rows name them
+    it('accepts a repeated user', async () => {
+      queue({ users: 1, insertedIds: ['u1'], classified: [{ user_id: 'u1', enabled: true }] });
+
+      const result = await Subject.addUsers(SUBJECT_ID, ['u1', 'u1'], AUDIT);
+
+      expect(result).toEqual({ added: 1, alreadyEnrolled: 0, suspended: 0 });
+    });
+
+    it.each([
+      ['the subject is gone', [], [{}, {}], { message: 'Subject not found', statusCode: 404 }],
+      ['a user is gone', [{}], [{}], { message: 'One or more users do not exist', statusCode: 400 }],
+    ])('adds nobody when %s', async (_case, subjects, users, error) => {
+      mockClient.query
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: subjects }) // lock subject
+        .mockResolvedValueOnce({ rows: users }); // lock users
+
+      await expect(Subject.addUsers(SUBJECT_ID, ['u1', 'u2'], AUDIT)).rejects.toMatchObject(error);
+
+      expect(mockClient.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT'), expect.anything());
+      expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
+      expect(mockClient.release).toHaveBeenCalled();
+    });
+
     it('rolls back and rethrows when the insert fails', async () => {
-      mockClient.query.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('boom'));
+      mockClient.query
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock subject
+        .mockResolvedValueOnce({ rows: [{}] }) // lock users
+        .mockRejectedValueOnce(new Error('boom'));
 
       await expect(Subject.addUsers(SUBJECT_ID, ['u1'], AUDIT)).rejects.toThrow('boom');
       expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');

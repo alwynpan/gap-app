@@ -163,6 +163,9 @@ async function groupsRoutes(fastify, _options) {
         if (error.code === '23505') {
           return reply.code(409).send({ error: 'Group name already exists' });
         }
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
         logger.error('Create group error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to create group' });
       }
@@ -228,6 +231,9 @@ async function groupsRoutes(fastify, _options) {
           groups,
         });
       } catch (error) {
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
         logger.error('Bulk create groups error', { err: error.message, code: error.code });
         if (error.code === '23505') {
           return reply.code(409).send({ error: 'One or more group names already exist' });

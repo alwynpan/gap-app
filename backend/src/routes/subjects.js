@@ -368,6 +368,9 @@ async function subjectsRoutes(fastify, _options) {
         const result = await Subject.addUsers(subjectId, userIds, { actorId: request.user.id });
         return reply.send({ message: describeEnrolment(result), ...result });
       } catch (error) {
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
         logger.error('Add subject users error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to add users to subject' });
       }

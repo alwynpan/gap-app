@@ -433,6 +433,7 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockResolvedValueOnce({ rows: [row1] }) // INSERT Group A
         .mockResolvedValueOnce({ rows: [row2] }) // INSERT Group B
         .mockResolvedValueOnce() // history
@@ -442,12 +443,12 @@ describe('Group Model', () => {
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
       expect(mockClient.query).toHaveBeenNthCalledWith(
-        2,
+        3,
         'INSERT INTO groups (assignment_id, name, enabled, max_members) VALUES ($1, $2, $3, $4) RETURNING *',
         [ASSIGNMENT_ID, 'Group A', true, null]
       );
       expect(mockClient.query).toHaveBeenNthCalledWith(
-        3,
+        4,
         'INSERT INTO groups (assignment_id, name, enabled, max_members) VALUES ($1, $2, $3, $4) RETURNING *',
         [ASSIGNMENT_ID, 'Group B', false, 5]
       );
@@ -468,6 +469,7 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockResolvedValueOnce({ rows: [row] }) // INSERT
         .mockResolvedValueOnce() // history
         .mockResolvedValueOnce(); // COMMIT
@@ -475,6 +477,18 @@ describe('Group Model', () => {
       await Group.bulkCreate(ASSIGNMENT_ID, input, AUDIT);
 
       expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
+      expect(mockClient.release).toHaveBeenCalled();
+    });
+
+    it('saves nothing when the assignment is gone', async () => {
+      mockClient.query.mockResolvedValue({ rows: [] });
+
+      await expect(
+        Group.bulkCreate(ASSIGNMENT_ID, [{ name: 'Late', enabled: true, maxMembers: null }], AUDIT)
+      ).rejects.toMatchObject({ message: 'Assignment not found', statusCode: 404 });
+
+      expect(mockClient.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT'), expect.anything());
+      expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalled();
     });
 
@@ -488,6 +502,7 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockRejectedValueOnce(uniqueErr) // INSERT fails
         .mockResolvedValueOnce(); // ROLLBACK
 
@@ -503,6 +518,7 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockRejectedValueOnce(dbErr) // INSERT fails
         .mockResolvedValueOnce(); // ROLLBACK
 
@@ -524,6 +540,7 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockResolvedValueOnce({ rows: [row] }) // INSERT
         .mockResolvedValueOnce() // history
         .mockResolvedValueOnce(); // COMMIT
@@ -536,12 +553,13 @@ describe('Group Model', () => {
     it('returns empty array and commits when input is empty', async () => {
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockResolvedValueOnce(); // COMMIT
 
       const result = await Group.bulkCreate(ASSIGNMENT_ID, [], AUDIT);
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
-      expect(mockClient.query).toHaveBeenNthCalledWith(2, 'COMMIT');
+      expect(mockClient.query).toHaveBeenNthCalledWith(3, 'COMMIT');
       expect(mockClient.release).toHaveBeenCalled();
       expect(result).toEqual([]);
     });
@@ -553,6 +571,7 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockRejectedValueOnce(dbErr) // INSERT fails
         .mockRejectedValueOnce(rollbackErr); // ROLLBACK also throws
 

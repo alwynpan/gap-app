@@ -49,9 +49,17 @@ class Assignment {
     return result.rows[0] || null;
   }
 
-  /** @param {import('./AuditLog').Audit} audit */
+  /**
+   * @param {import('./AuditLog').Audit} audit
+   * @throws {Error} statusCode 404 when the subject is gone.
+   */
   static create(subjectId, name, audit) {
     return withTransaction(async (client) => {
+      // The subject may have been deleted since the caller checked it
+      const subject = await client.query('SELECT 1 FROM subjects WHERE id = $1 FOR KEY SHARE', [subjectId]);
+      if (subject.rows.length === 0) {
+        throw Object.assign(new Error('Subject not found'), { statusCode: 404 });
+      }
       const { rows } = await client.query('INSERT INTO assignments (subject_id, name) VALUES ($1, $2) RETURNING *', [
         subjectId,
         name,

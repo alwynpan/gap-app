@@ -139,6 +139,9 @@ async function assignmentsRoutes(fastify, _options) {
         if (error.code === '23505') {
           return reply.code(409).send({ error: 'An assignment with this name already exists in this subject' });
         }
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
         logger.error('Create assignment error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to create assignment' });
       }

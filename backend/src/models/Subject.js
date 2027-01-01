@@ -15,6 +15,24 @@ async function assertNotStaff(client, userId, message) {
   }
 }
 
+/** Hold off a deletion of the subjects. One may be gone since the caller checked it. */
+async function lockSubjects(client, subjectIds) {
+  const ids = [...new Set(subjectIds)];
+  const { rows } = await client.query('SELECT 1 FROM subjects WHERE id = ANY($1) ORDER BY id FOR KEY SHARE', [ids]);
+  if (rows.length !== ids.length) {
+    throw Object.assign(new Error('Subject not found'), { statusCode: 404 });
+  }
+}
+
+/** Hold off a deletion of the accounts. One may be gone since the caller checked it. */
+async function lockUsers(client, userIds) {
+  const ids = [...new Set(userIds)];
+  const { rows } = await client.query('SELECT 1 FROM users WHERE id = ANY($1) ORDER BY id FOR KEY SHARE', [ids]);
+  if (rows.length !== ids.length) {
+    throw Object.assign(new Error('One or more users do not exist'), { statusCode: 400 });
+  }
+}
+
 /**
  * Lock the users and check that each one is a subject manager. Call it before
  * touching the manager rows, which is the order a user deletion takes.
@@ -235,6 +253,7 @@ class Subject {
    * @param {string[]} userIds
    * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<{added: number, alreadyEnrolled: number, suspended: number}>}
+   * @throws {Error} statusCode 404 when the subject is gone, 400 when a user is gone.
    */
   static async addUsers(subjectId, userIds, audit) {
     if (!userIds || userIds.length === 0) {
@@ -243,6 +262,8 @@ class Subject {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await lockSubjects(client, [subjectId]);
+      await lockUsers(client, userIds);
 
       const inserted = await client.query(
         `INSERT INTO user_subjects (subject_id, user_id)
@@ -490,7 +511,8 @@ class Subject {
    * @param {string[]} subjectIds
    * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<number>} Number of manager rows actually inserted.
-   * @throws {Error} statusCode 400 when the user is gone or is not a subject manager.
+   * @throws {Error} statusCode 404 when a subject is gone, 400 when the user is
+   *   gone or is not a subject manager.
    */
   static async addManagedSubjects(userId, subjectIds, audit) {
     if (!subjectIds || subjectIds.length === 0) {
@@ -500,7 +522,7 @@ class Subject {
     try {
       await client.query('BEGIN');
       // Same order as setManagers: subjects, users, then manager rows.
-      await client.query('SELECT 1 FROM subjects WHERE id = ANY($1) ORDER BY id FOR KEY SHARE', [subjectIds]);
+      await lockSubjects(client, subjectIds);
       await lockSubjectManagers(client, [userId]);
       const result = await client.query(
         `INSERT INTO subject_managers (user_id, subject_id)

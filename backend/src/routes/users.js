@@ -340,7 +340,14 @@ async function usersRoutes(fastify, _options) {
         const warnings = [];
         if (isUserRole) {
           for (const sid of subjectIds) {
-            await Subject.addUsers(sid, [newUser.id], audit);
+            try {
+              await Subject.addUsers(sid, [newUser.id], audit);
+            } catch (enrolError) {
+              // The account exists by now, so report it instead of failing the request
+              logger.error('Enrolment failed after user creation', { err: enrolError.message });
+              const reason = enrolError.statusCode ? enrolError.message : 'unexpected error';
+              warnings.push(`User created but not added to one of the subjects: ${reason}`);
+            }
           }
           if (groupId) {
             try {
@@ -1087,6 +1094,12 @@ async function usersRoutes(fastify, _options) {
           emailErrors,
         });
       } catch (error) {
+        // Only adding the students to the subject gets here; the rows handle their own errors
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({
+            error: `Import stopped while adding students to the subject: ${error.message}. Accounts already created or updated were kept.`,
+          });
+        }
         logger.error('Import error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Import failed' });
       }

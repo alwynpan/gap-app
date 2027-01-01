@@ -25,6 +25,7 @@ const {
   createGroup,
   addUserToSubject,
   addUserToGroup,
+  loginAs,
   getPool,
 } = require('./helpers/db');
 
@@ -408,6 +409,137 @@ describe('Concurrent enrolment', () => {
     expect(await Subject.isMember(subject.id, student.id)).toBe(true);
     const { rows } = await getPool().query('SELECT action FROM audit_log');
     expect(rows.map((r) => r.action)).toEqual(['member.added']);
+  });
+});
+
+// The route finds the parent, and the parent is gone before the new row is saved.
+// The foreign key then refuses the row, which used to answer 500.
+describe('Creation while the parent is deleted', () => {
+  jest.setTimeout(60000);
+
+  let headers;
+
+  beforeEach(async () => {
+    headers = { authorization: `Bearer ${await loginAs(app, 'admin', 'AdminPass123!')}` };
+  });
+
+  /** Send the request while `remove` is ahead of it in the queue for the parent. */
+  async function postDuringDeletion(table, id, remove, url, payload) {
+    const post = async () => {
+      const res = await app.inject({ method: 'POST', url: `/api${url}`, headers, payload });
+      return { status: res.statusCode, body: res.json() };
+    };
+    const [deletion, response] = await raceOnLock(
+      `SELECT 1 FROM ${table} WHERE id = $1 FOR UPDATE`,
+      [id],
+      [remove, post]
+    );
+    expect(deletion.ok).toBe(true);
+    return response.value;
+  }
+  const postDuringSubjectDeletion = (url, payload) =>
+    postDuringDeletion('subjects', subject.id, () => Subject.delete(subject.id, AUDIT), url, payload);
+  const postDuringAssignmentDeletion = (url, payload) =>
+    postDuringDeletion('assignments', assignment.id, () => Assignment.delete(assignment.id, AUDIT), url, payload);
+
+  const historyActions = async () => {
+    const { rows } = await getPool().query('SELECT action FROM audit_log ORDER BY id');
+    return rows.map((r) => r.action);
+  };
+  const newAccount = (fields) => ({
+    username: 'late',
+    email: 'late@test.com',
+    firstName: 'Late',
+    lastName: 'Comer',
+    sendSetupEmail: false,
+    ...fields,
+  });
+
+  it('answers 404 for a new assignment', async () => {
+    const response = await postDuringSubjectDeletion('/assignments', { subjectId: subject.id, name: 'Late' });
+
+    expect(response).toEqual({ status: 404, body: { error: 'Subject not found' } });
+    expect(await historyActions()).toEqual(['subject.deleted']);
+  });
+
+  it.each([
+    ['a new group', '/groups', () => ({ assignmentId: assignment.id, name: 'Late' })],
+    [
+      'several new groups',
+      '/groups/bulk',
+      () => ({ assignmentId: assignment.id, groups: [{ name: 'Late 1' }, { name: 'Late 2' }] }),
+    ],
+  ])('answers 404 for %s', async (_name, url, payload) => {
+    const response = await postDuringAssignmentDeletion(url, payload());
+
+    expect(response).toEqual({ status: 404, body: { error: 'Assignment not found' } });
+    expect(await historyActions()).toEqual(['assignment.deleted']);
+  });
+
+  it('answers 404 for a student who is added to the subject', async () => {
+    await createUser({ username: 'joiner', email: 'joiner@test.com', role: 'user' });
+
+    const response = await postDuringSubjectDeletion(`/subjects/${subject.id}/users`, { email: 'joiner@test.com' });
+
+    expect(response).toEqual({ status: 404, body: { error: 'Subject not found' } });
+    expect(await historyActions()).toEqual(['subject.deleted']);
+  });
+
+  it('adds nobody when one of the accounts is deleted', async () => {
+    const leaver = await createUser({ username: 'leaver', email: 'leaver@test.com', role: 'user' });
+    const other = await createUser({ username: 'other', email: 'other@test.com', role: 'user' });
+
+    const response = await postDuringDeletion(
+      'users',
+      leaver.id,
+      () => User.delete(leaver.id, AUDIT),
+      `/subjects/${subject.id}/users`,
+      { userIds: [other.id, leaver.id] }
+    );
+
+    expect(response).toEqual({ status: 400, body: { error: 'One or more users do not exist' } });
+    expect(await Subject.isMember(subject.id, other.id)).toBe(false);
+    expect(await historyActions()).toEqual(['user.deleted']);
+  });
+
+  const accountExists = async () => {
+    const { rows } = await getPool().query(`SELECT 1 FROM users WHERE username = 'late'`);
+    return rows.length === 1;
+  };
+
+  it('answers 404 for an import and says that the accounts were kept', async () => {
+    const response = await postDuringSubjectDeletion('/users/import', {
+      subjectId: subject.id,
+      users: [{ username: 'late', email: 'late@test.com', firstName: 'Late' }],
+    });
+
+    expect(response).toEqual({
+      status: 404,
+      body: {
+        error:
+          'Import stopped while adding students to the subject: Subject not found. Accounts already created or updated were kept.',
+      },
+    });
+    expect(await accountExists()).toBe(true);
+  });
+
+  // The account is saved before the subject is used, so an error would be wrong
+  it.each([
+    [
+      'a student',
+      () => ({ subjectIds: [subject.id] }),
+      'User created but not added to one of the subjects: Subject not found',
+    ],
+    [
+      'a subject manager',
+      () => ({ role: 'subject_manager', managedSubjectIds: [subject.id] }),
+      'User created but not set as a manager of the chosen subjects: Subject not found',
+    ],
+  ])('creates the account of %s and warns about the subject', async (_name, fields, warning) => {
+    const response = await postDuringSubjectDeletion('/users', newAccount(fields()));
+
+    expect(response).toEqual({ status: 201, body: expect.objectContaining({ warning }) });
+    expect(await accountExists()).toBe(true);
   });
 });
 

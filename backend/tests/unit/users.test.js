@@ -1289,6 +1289,44 @@ describe('Users Routes', () => {
       expect(User.create).not.toHaveBeenCalled();
     });
 
+    // The account exists by then, so the other subjects must still be tried
+    it.each([
+      ['names our own reason', Object.assign(new Error('Subject not found'), { statusCode: 404 }), 'Subject not found'],
+      ['hides a database error', new Error('relation "secret" failed'), 'unexpected error'],
+    ])('warns when a student cannot be added to one subject, and %s', async (_title, failure, reason) => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      const otherSubjectId = '30000000-0000-4000-8000-000000000099';
+      const userId = '00000000-0000-4000-8000-000000000005';
+      const audit = { actorId: '00000000-0000-4000-8000-000000000001' };
+      Subject.addUsers.mockRejectedValueOnce(failure);
+      User.create.mockResolvedValue({ id: userId, username: 'newstudent' });
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      await handlers['/users_post'](
+        {
+          user: { id: audit.actorId, role: 'admin' },
+          body: {
+            username: 'newstudent',
+            email: 'student@test.com',
+            firstName: 'Test',
+            lastName: 'User',
+            subjectIds: [SUBJECT_ID, otherSubjectId],
+            sendSetupEmail: false,
+          },
+        },
+        mockReply
+      );
+
+      expect(mockReply.code).toHaveBeenCalledWith(201);
+      expect(mockReply.send.mock.calls[0][0].warning).toBe(
+        `User created but not added to one of the subjects: ${reason}`
+      );
+      expect(Subject.addUsers).toHaveBeenLastCalledWith(otherSubjectId, [userId], audit);
+    });
+
     it('ignores subjectIds and placement fields for subject_manager role', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
