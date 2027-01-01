@@ -1,5 +1,37 @@
 const pool = require('../db/pool');
+const { withTransaction } = require('../db/transaction');
+const AuditLog = require('./AuditLog');
 const Role = require('./Role');
+
+const { ACTIONS } = AuditLog;
+
+const isOwnAction = (userId, audit) => audit?.actorId === userId;
+
+/** Delete a membership that still points at the expected group, and record it. */
+async function deleteMembership(client, userId, assignmentId, groupId, audit) {
+  const { rows } = await client.query(
+    'DELETE FROM user_groups WHERE user_id = $1 AND assignment_id = $2 AND group_id = $3 RETURNING *',
+    [userId, assignmentId, groupId]
+  );
+  const action = isOwnAction(userId, audit) ? ACTIONS.GROUP_LEFT : ACTIONS.GROUP_MEMBER_REMOVED;
+  await AuditLog.record(
+    client,
+    audit,
+    rows.map(() => ({ action, userId, groupId }))
+  );
+  return rows[0] || null;
+}
+
+/** The history entry for a placement; `previous` is the membership it replaced, if any. */
+async function describePlacement(client, userId, groupId, previous, audit) {
+  if (!previous) {
+    const action = isOwnAction(userId, audit) ? ACTIONS.GROUP_JOINED : ACTIONS.GROUP_MEMBER_ADDED;
+    return { action, userId, groupId };
+  }
+  const { rows } = await client.query('SELECT name FROM groups WHERE id = $1', [previous.group_id]);
+  const details = { fromGroupId: previous.group_id, fromGroupName: rows[0]?.name };
+  return { action: ACTIONS.GROUP_MEMBER_MOVED, userId, groupId, details };
+}
 
 /**
  * Per-assignment group membership (user_groups table).
@@ -71,14 +103,11 @@ class UserGroup {
    * Remove a membership only if it still points at the expected group, so a
    * stale request cannot delete a reassignment made after the page was loaded.
    *
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<object|null>} The deleted row, or null if it no longer matched.
    */
-  static async removeFromGroup(userId, assignmentId, groupId) {
-    const result = await pool.query(
-      'DELETE FROM user_groups WHERE user_id = $1 AND assignment_id = $2 AND group_id = $3 RETURNING *',
-      [userId, assignmentId, groupId]
-    );
-    return result.rows[0] || null;
+  static removeFromGroup(userId, assignmentId, groupId, audit) {
+    return withTransaction((client) => deleteMembership(client, userId, assignmentId, groupId, audit));
   }
 
   /**
@@ -88,10 +117,11 @@ class UserGroup {
    *
    * @param {{enforcePolicy?: boolean}} [options] false for staff removal, which
    *   is allowed while the assignment is locked.
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<object|null>} The deleted row, or null if it no longer matched.
    * @throws {Error} statusCode 403 when the assignment is locked.
    */
-  static async leaveGroup(userId, assignmentId, groupId, { enforcePolicy = true } = {}) {
+  static async leaveGroup(userId, assignmentId, groupId, { enforcePolicy = true } = {}, audit) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -109,13 +139,10 @@ class UserGroup {
         throw err;
       }
 
-      const result = await client.query(
-        'DELETE FROM user_groups WHERE user_id = $1 AND assignment_id = $2 AND group_id = $3 RETURNING *',
-        [userId, assignmentId, groupId]
-      );
+      const removed = await deleteMembership(client, userId, assignmentId, groupId, audit);
 
       await client.query('COMMIT');
-      return result.rows[0] || null;
+      return removed;
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
@@ -164,8 +191,9 @@ class UserGroup {
    *   commits while this request is in flight still takes effect. Staff paths
    *   leave it false — they are allowed to place members into a locked
    *   assignment.
+   * @param {import('./AuditLog').Audit} audit
    */
-  static async assignUserToGroup(userId, groupId, { replace = false, enforcePolicy = false } = {}) {
+  static async assignUserToGroup(userId, groupId, { replace = false, enforcePolicy = false } = {}, audit) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -255,6 +283,7 @@ class UserGroup {
         group.assignment_id,
       ]);
       const existing = existingResult.rows[0];
+      let previous;
 
       if (existing) {
         if (!replace) {
@@ -266,10 +295,12 @@ class UserGroup {
           await client.query('COMMIT');
           return;
         }
-        await client.query('DELETE FROM user_groups WHERE user_id = $1 AND assignment_id = $2', [
-          userId,
-          group.assignment_id,
-        ]);
+        // Taken from the delete, because the student may have just left by themselves
+        const deleted = await client.query(
+          'DELETE FROM user_groups WHERE user_id = $1 AND assignment_id = $2 RETURNING group_id',
+          [userId, group.assignment_id]
+        );
+        previous = deleted.rows[0];
       }
 
       // Fresh snapshot, taken while holding the group lock. Counts every
@@ -306,6 +337,8 @@ class UserGroup {
         }
         throw insertErr;
       }
+
+      await AuditLog.record(client, audit, [await describePlacement(client, userId, groupId, previous, audit)]);
 
       await client.query('COMMIT');
     } catch (err) {

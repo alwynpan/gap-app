@@ -147,7 +147,7 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(409).send({ error: 'A subject with this name already exists' });
         }
 
-        const subject = await Subject.create(body.name);
+        const subject = await Subject.create(body.name, { actorId: request.user.id });
         return reply.code(201).send({ message: 'Subject created successfully', subject });
       } catch (error) {
         // Migration 016 enforces case-insensitive names, so a concurrent create
@@ -204,7 +204,10 @@ async function subjectsRoutes(fastify, _options) {
           }
         }
 
-        const updated = await Subject.update(subjectId, { name: body.name });
+        const updated = await Subject.update(subjectId, { name: body.name }, { actorId: request.user.id });
+        if (!updated) {
+          return reply.code(404).send({ error: 'Subject not found' });
+        }
         return reply.send({ message: 'Subject updated successfully', subject: updated });
       } catch (error) {
         // Migration 016 enforces case-insensitive names, so a concurrent create
@@ -244,7 +247,7 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Subject not found' });
         }
 
-        await Subject.delete(subjectId);
+        await Subject.delete(subjectId, { actorId: request.user.id });
         return reply.send({ message: 'Subject deleted successfully' });
       } catch (error) {
         logger.error('Delete subject error', { err: error.message, code: error.code });
@@ -365,9 +368,12 @@ async function subjectsRoutes(fastify, _options) {
           }
         }
 
-        const result = await Subject.addUsers(subjectId, userIds);
+        const result = await Subject.addUsers(subjectId, userIds, { actorId: request.user.id });
         return reply.send({ message: describeEnrolment(result), ...result });
       } catch (error) {
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
         logger.error('Add subject users error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to add users to subject' });
       }
@@ -411,9 +417,13 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Subject not found' });
         }
 
-        const updated = await Subject.setMemberEnabled(subjectId, userId, body.enabled, {
-          regularUsersOnly: request.user.role !== 'admin',
-        });
+        const updated = await Subject.setMemberEnabled(
+          subjectId,
+          userId,
+          body.enabled,
+          { regularUsersOnly: request.user.role !== 'admin' },
+          { actorId: request.user.id }
+        );
         if (!updated) {
           return reply.code(404).send({ error: 'User is not a member of this subject' });
         }
@@ -468,9 +478,12 @@ async function subjectsRoutes(fastify, _options) {
           return reply.code(404).send({ error: 'Subject not found' });
         }
 
-        const removed = await Subject.removeUser(subjectId, userId, {
-          regularUsersOnly: request.user.role !== 'admin',
-        });
+        const removed = await Subject.removeUser(
+          subjectId,
+          userId,
+          { regularUsersOnly: request.user.role !== 'admin' },
+          { actorId: request.user.id }
+        );
         if (!removed) {
           return reply.code(404).send({ error: 'User is not a member of this subject' });
         }
@@ -548,7 +561,7 @@ async function subjectsRoutes(fastify, _options) {
         }
 
         // The model checks the subject, the users and their roles under its locks
-        await Subject.setManagers(subjectId, body.userIds);
+        await Subject.setManagers(subjectId, body.userIds, { actorId: request.user.id });
         const managers = await Subject.getManagers(subjectId);
         return reply.send({ message: 'Subject managers updated successfully', managers });
       } catch (error) {

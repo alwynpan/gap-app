@@ -9,9 +9,13 @@ const Subject = require('../../../src/models/Subject');
 const SUBJECT_ID = 's0000000-0000-0000-0000-000000000001';
 const USER_ID = 'u0000000-0000-0000-0000-000000000001';
 
+const AUDIT = { actorId: 'c0000000-0000-4000-8000-000000000001' };
+
 describe('Subject Model', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // Writes run in a transaction; send their queries to the same mock
+    pool.connect.mockResolvedValue({ query: pool.query, release: jest.fn() });
   });
 
   describe('findAll', () => {
@@ -74,7 +78,7 @@ describe('Subject Model', () => {
       const row = { id: SUBJECT_ID, name: 'New Subject' };
       pool.query.mockResolvedValue({ rows: [row] });
 
-      const result = await Subject.create('New Subject');
+      const result = await Subject.create('New Subject', AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO subjects'), ['New Subject']);
       expect(result).toEqual(row);
@@ -85,7 +89,7 @@ describe('Subject Model', () => {
       err.code = '23505';
       pool.query.mockRejectedValue(err);
 
-      await expect(Subject.create('Dup')).rejects.toMatchObject({ code: '23505' });
+      await expect(Subject.create('Dup', AUDIT)).rejects.toMatchObject({ code: '23505' });
     });
   });
 
@@ -94,7 +98,7 @@ describe('Subject Model', () => {
       const row = { id: SUBJECT_ID, name: 'Renamed' };
       pool.query.mockResolvedValue({ rows: [row] });
 
-      const result = await Subject.update(SUBJECT_ID, { name: 'Renamed' });
+      const result = await Subject.update(SUBJECT_ID, { name: 'Renamed' }, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(
         expect.stringContaining('UPDATE subjects SET'),
@@ -107,7 +111,7 @@ describe('Subject Model', () => {
       const row = { id: SUBJECT_ID, name: 'Same' };
       pool.query.mockResolvedValue({ rows: [row] });
 
-      const result = await Subject.update(SUBJECT_ID, {});
+      const result = await Subject.update(SUBJECT_ID, {}, AUDIT);
 
       expect(pool.query).toHaveBeenCalledTimes(1);
       expect(pool.query.mock.calls[0][0]).toEqual(expect.stringContaining('WHERE s.id = $1'));
@@ -120,7 +124,7 @@ describe('Subject Model', () => {
       const row = { id: SUBJECT_ID, name: 'Doomed' };
       pool.query.mockResolvedValue({ rows: [row] });
 
-      const result = await Subject.delete(SUBJECT_ID);
+      const result = await Subject.delete(SUBJECT_ID, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith('DELETE FROM subjects WHERE id = $1 RETURNING *', [SUBJECT_ID]);
       expect(result).toEqual(row);
@@ -128,7 +132,7 @@ describe('Subject Model', () => {
 
     it('returns undefined when nothing was deleted', async () => {
       pool.query.mockResolvedValue({ rows: [] });
-      expect(await Subject.delete(SUBJECT_ID)).toBeUndefined();
+      expect(await Subject.delete(SUBJECT_ID, AUDIT)).toBeUndefined();
     });
   });
 
@@ -204,10 +208,11 @@ describe('Subject Model', () => {
       pool.connect.mockResolvedValue(mockClient);
     });
 
-    /** BEGIN, INSERT ... RETURNING, classify, COMMIT. */
-    const queue = ({ insertedIds = [], classified = [] }) => {
+    const queue = ({ users, insertedIds = [], classified = [] }) => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock subject
+        .mockResolvedValueOnce({ rows: Array(users).fill({}) }) // lock users
         .mockResolvedValueOnce({ rows: insertedIds.map((id) => ({ user_id: id })) })
         .mockResolvedValueOnce({ rows: classified })
         .mockResolvedValueOnce({}); // COMMIT
@@ -215,6 +220,7 @@ describe('Subject Model', () => {
 
     it('bulk-inserts memberships and reports what actually happened', async () => {
       queue({
+        users: 4,
         insertedIds: ['u1'],
         classified: [
           { user_id: 'u1', enabled: true }, // just inserted
@@ -224,21 +230,21 @@ describe('Subject Model', () => {
         ],
       });
 
-      const result = await Subject.addUsers(SUBJECT_ID, ['u1', 'u2', 'u3', 'u4']);
+      const result = await Subject.addUsers(SUBJECT_ID, ['u1', 'u2', 'u3', 'u4'], AUDIT);
 
-      expect(mockClient.query.mock.calls[1][0]).toContain('ON CONFLICT (user_id, subject_id) DO NOTHING');
+      expect(mockClient.query.mock.calls[3][0]).toContain('ON CONFLICT (user_id, subject_id) DO NOTHING');
       expect(result).toEqual({ added: 1, alreadyEnrolled: 1, suspended: 2 });
     });
 
     // Classification must be a LATER statement so it sees rows another
     // transaction committed after this one's snapshot was taken.
     it('classifies in a separate statement from the insert', async () => {
-      queue({ insertedIds: [], classified: [{ user_id: 'u1', enabled: true }] });
+      queue({ users: 1, insertedIds: [], classified: [{ user_id: 'u1', enabled: true }] });
 
-      await Subject.addUsers(SUBJECT_ID, ['u1']);
+      await Subject.addUsers(SUBJECT_ID, ['u1'], AUDIT);
 
-      const insertSql = mockClient.query.mock.calls[1][0];
-      const classifySql = mockClient.query.mock.calls[2][0];
+      const insertSql = mockClient.query.mock.calls[3][0];
+      const classifySql = mockClient.query.mock.calls[4][0];
       expect(insertSql).toContain('INSERT INTO user_subjects');
       expect(classifySql).toContain('SELECT us.user_id, us.enabled');
       expect(classifySql).not.toContain('INSERT');
@@ -246,9 +252,9 @@ describe('Subject Model', () => {
 
     // Re-enabling is a deliberate staff action, so this must never flip enabled.
     it('does not re-enable a suspended membership', async () => {
-      queue({ insertedIds: [], classified: [{ user_id: 'u1', enabled: false }] });
+      queue({ users: 1, insertedIds: [], classified: [{ user_id: 'u1', enabled: false }] });
 
-      const result = await Subject.addUsers(SUBJECT_ID, ['u1']);
+      const result = await Subject.addUsers(SUBJECT_ID, ['u1'], AUDIT);
 
       const sql = mockClient.query.mock.calls.map((c) => String(c[0])).join('\n');
       expect(sql).not.toContain('DO UPDATE');
@@ -256,16 +262,45 @@ describe('Subject Model', () => {
       expect(result).toEqual({ added: 0, alreadyEnrolled: 0, suspended: 1 });
     });
 
-    it('rolls back and rethrows when the insert fails', async () => {
-      mockClient.query.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('boom'));
+    // An import lists the same student twice when two rows name them
+    it('accepts a repeated user', async () => {
+      queue({ users: 1, insertedIds: ['u1'], classified: [{ user_id: 'u1', enabled: true }] });
 
-      await expect(Subject.addUsers(SUBJECT_ID, ['u1'])).rejects.toThrow('boom');
+      const result = await Subject.addUsers(SUBJECT_ID, ['u1', 'u1'], AUDIT);
+
+      expect(result).toEqual({ added: 1, alreadyEnrolled: 0, suspended: 0 });
+    });
+
+    it.each([
+      ['the subject is gone', [], [{}, {}], { message: 'Subject not found', statusCode: 404 }],
+      ['a user is gone', [{}], [{}], { message: 'One or more users do not exist', statusCode: 400 }],
+    ])('adds nobody when %s', async (_case, subjects, users, error) => {
+      mockClient.query
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: subjects }) // lock subject
+        .mockResolvedValueOnce({ rows: users }); // lock users
+
+      await expect(Subject.addUsers(SUBJECT_ID, ['u1', 'u2'], AUDIT)).rejects.toMatchObject(error);
+
+      expect(mockClient.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT'), expect.anything());
+      expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
+      expect(mockClient.release).toHaveBeenCalled();
+    });
+
+    it('rolls back and rethrows when the insert fails', async () => {
+      mockClient.query
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock subject
+        .mockResolvedValueOnce({ rows: [{}] }) // lock users
+        .mockRejectedValueOnce(new Error('boom'));
+
+      await expect(Subject.addUsers(SUBJECT_ID, ['u1'], AUDIT)).rejects.toThrow('boom');
       expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalled();
     });
 
     it('returns a zeroed breakdown for an empty user list without querying', async () => {
-      const result = await Subject.addUsers(SUBJECT_ID, []);
+      const result = await Subject.addUsers(SUBJECT_ID, [], AUDIT);
 
       expect(pool.connect).not.toHaveBeenCalled();
       expect(result).toEqual({ added: 0, alreadyEnrolled: 0, suspended: 0 });
@@ -284,11 +319,12 @@ describe('Subject Model', () => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
         .mockResolvedValueOnce({ rows: [{}] }) // lock user_subjects row
-        .mockResolvedValueOnce({ rowCount: 1 }) // DELETE user_groups within subject
+        .mockResolvedValueOnce({ rows: [{ group_id: 'g1' }] }) // DELETE user_groups within subject
         .mockResolvedValueOnce({ rowCount: 1 }) // DELETE user_subjects
+        .mockResolvedValueOnce({}) // history
         .mockResolvedValueOnce({}); // COMMIT
 
-      const result = await Subject.removeUser(SUBJECT_ID, USER_ID);
+      const result = await Subject.removeUser(SUBJECT_ID, USER_ID, {}, AUDIT);
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
       // The membership row is locked first, matching UserGroup.assignUserToGroup's
@@ -306,7 +342,7 @@ describe('Subject Model', () => {
         SUBJECT_ID,
         USER_ID,
       ]);
-      expect(mockClient.query).toHaveBeenNthCalledWith(5, 'COMMIT');
+      expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
       expect(mockClient.release).toHaveBeenCalled();
       expect(result).toBe(true);
     });
@@ -315,11 +351,11 @@ describe('Subject Model', () => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
         .mockResolvedValueOnce({ rows: [] }) // lock user_subjects row (absent)
-        .mockResolvedValueOnce({ rowCount: 0 }) // DELETE user_groups
+        .mockResolvedValueOnce({ rows: [] }) // DELETE user_groups
         .mockResolvedValueOnce({ rowCount: 0 }) // DELETE user_subjects
         .mockResolvedValueOnce({}); // COMMIT
 
-      const result = await Subject.removeUser(SUBJECT_ID, USER_ID);
+      const result = await Subject.removeUser(SUBJECT_ID, USER_ID, {}, AUDIT);
       expect(result).toBe(false);
     });
 
@@ -328,7 +364,7 @@ describe('Subject Model', () => {
         .mockResolvedValueOnce({}) // BEGIN
         .mockRejectedValueOnce(new Error('boom')); // DELETE user_groups
 
-      await expect(Subject.removeUser(SUBJECT_ID, USER_ID)).rejects.toThrow('boom');
+      await expect(Subject.removeUser(SUBJECT_ID, USER_ID, {}, AUDIT)).rejects.toThrow('boom');
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalled();
     });
@@ -345,12 +381,13 @@ describe('Subject Model', () => {
     it('suspending deletes the group memberships within the subject before updating, in one transaction', async () => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
-        .mockResolvedValueOnce({ rows: [{}] }) // lock user_subjects row
-        .mockResolvedValueOnce({ rowCount: 1 }) // DELETE user_groups within subject
+        .mockResolvedValueOnce({ rows: [{ enabled: true }] }) // lock user_subjects row
+        .mockResolvedValueOnce({ rows: [{ group_id: 'g1' }] }) // DELETE user_groups within subject
         .mockResolvedValueOnce({ rowCount: 1 }) // UPDATE user_subjects
+        .mockResolvedValueOnce({}) // history
         .mockResolvedValueOnce({}); // COMMIT
 
-      const result = await Subject.setMemberEnabled(SUBJECT_ID, USER_ID, false);
+      const result = await Subject.setMemberEnabled(SUBJECT_ID, USER_ID, false, {}, AUDIT);
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
       // Locked before the cleanup so a placement racing the suspension cannot
@@ -369,7 +406,7 @@ describe('Subject Model', () => {
         USER_ID,
         false,
       ]);
-      expect(mockClient.query).toHaveBeenNthCalledWith(5, 'COMMIT');
+      expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
       expect(mockClient.release).toHaveBeenCalled();
       expect(result).toBe(true);
     });
@@ -377,11 +414,12 @@ describe('Subject Model', () => {
     it('enabling skips the group-membership delete and only updates the row', async () => {
       mockClient.query
         .mockResolvedValueOnce({}) // BEGIN
-        .mockResolvedValueOnce({ rows: [{}] }) // lock user_subjects row
+        .mockResolvedValueOnce({ rows: [{ enabled: false }] }) // lock user_subjects row
         .mockResolvedValueOnce({ rowCount: 1 }) // UPDATE user_subjects
+        .mockResolvedValueOnce({}) // history
         .mockResolvedValueOnce({}); // COMMIT
 
-      const result = await Subject.setMemberEnabled(SUBJECT_ID, USER_ID, true);
+      const result = await Subject.setMemberEnabled(SUBJECT_ID, USER_ID, true, {}, AUDIT);
 
       const deleteCalls = mockClient.query.mock.calls.filter(([sql]) =>
         String(sql).includes('DELETE FROM user_groups')
@@ -396,15 +434,19 @@ describe('Subject Model', () => {
       expect(result).toBe(true);
     });
 
-    it('returns false when the user is not a member', async () => {
-      mockClient.query
-        .mockResolvedValueOnce({}) // BEGIN
-        .mockResolvedValueOnce({ rowCount: 0 }) // DELETE user_groups
-        .mockResolvedValueOnce({ rowCount: 0 }) // UPDATE user_subjects
-        .mockResolvedValueOnce({}); // COMMIT
+    it.each([true, false])('changes nothing when the user is not a member (enabled: %p)', async (enabled) => {
+      // Any later statement would match a row: the user may be added right after the check
+      mockClient.query.mockResolvedValue({ rows: [], rowCount: 1 });
 
-      const result = await Subject.setMemberEnabled(SUBJECT_ID, USER_ID, false);
+      const result = await Subject.setMemberEnabled(SUBJECT_ID, USER_ID, enabled, {}, AUDIT);
+
       expect(result).toBe(false);
+      expect(mockClient.query.mock.calls.map(([sql]) => sql)).toEqual([
+        'BEGIN',
+        expect.stringContaining('FROM user_subjects'),
+        'COMMIT',
+      ]);
+      expect(mockClient.release).toHaveBeenCalled();
     });
 
     it('rolls back and re-throws on error', async () => {
@@ -412,7 +454,7 @@ describe('Subject Model', () => {
         .mockResolvedValueOnce({}) // BEGIN
         .mockRejectedValueOnce(new Error('boom')); // DELETE user_groups
 
-      await expect(Subject.setMemberEnabled(SUBJECT_ID, USER_ID, false)).rejects.toThrow('boom');
+      await expect(Subject.setMemberEnabled(SUBJECT_ID, USER_ID, false, {}, AUDIT)).rejects.toThrow('boom');
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalled();
     });
@@ -441,8 +483,8 @@ describe('Subject Model', () => {
     });
 
     it.each([
-      ['setManagers', () => Subject.setManagers(SUBJECT_ID, [USER_ID])],
-      ['addManagedSubjects', () => Subject.addManagedSubjects(USER_ID, [SUBJECT_ID])],
+      ['setManagers', () => Subject.setManagers(SUBJECT_ID, [USER_ID], AUDIT)],
+      ['addManagedSubjects', () => Subject.addManagedSubjects(USER_ID, [SUBJECT_ID], AUDIT)],
     ])('%s rolls back, releases the connection and re-throws', async (_name, write) => {
       client.query.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('boom')).mockResolvedValue({});
 
@@ -453,7 +495,7 @@ describe('Subject Model', () => {
     });
 
     it('addManagedSubjects opens no transaction for an empty list', async () => {
-      expect(await Subject.addManagedSubjects(USER_ID, [])).toBe(0);
+      expect(await Subject.addManagedSubjects(USER_ID, [], AUDIT)).toBe(0);
       expect(pool.connect).not.toHaveBeenCalled();
     });
   });

@@ -280,6 +280,23 @@ migration file — never edit existing ones.
 Migration `014_user_subjects_enabled.sql` adds the per-subject suspension flag (`user_subjects.enabled`) and is
 non-destructive — all existing memberships default to enabled.
 
+Migration `020_audit_log.sql` adds the history table (`audit_log`). It is non-destructive. See
+[History of changes](#history-of-changes).
+
+## History of changes
+
+The backend records every change to accounts, subjects, assignments, groups and memberships in the `audit_log` table.
+Each row shows who made the change, what changed, which account it was about, and when. A change and its row are saved
+together or not at all. If someone loses groups or subjects because of another change, such as a deleted account or a
+deleted group, each one has its own row. Deleting a whole subject or assignment writes one row with counts instead.
+
+- **Access:** only admins may see the history. The app has no page or API endpoint for it yet.
+- **Personal data:** a row identifies people by account ID only. If an account is updated, the row lists the changed
+  fields but not their values. The exceptions are the role and the enabled flag. Rows stay after an account is deleted.
+- **Retention:** the backend deletes rows older than two years when it starts, and then once a day.
+- **Not recorded:** logins, page views, and requests for a password reset link. A new password is recorded, without the
+  password.
+
 ## Testing
 
 ### Backend unit tests
@@ -368,13 +385,15 @@ gap-app/
 │   │   ├── db/
 │   │   │   ├── migrations/  # Numbered SQL migration files
 │   │   │   ├── migrate.js   # Migration runner
-│   │   │   └── pool.js      # Shared pg pool
+│   │   │   ├── pool.js      # Shared pg pool
+│   │   │   └── transaction.js # withTransaction helper
 │   │   ├── middleware/
 │   │   │   ├── auth.js      # JWT plugin + verifyToken decorator
 │   │   │   └── rbac.js      # checkRole, requireAdmin, requireSubjectManager
-│   │   ├── models/          # User, Subject, Assignment, Group, UserGroup, Role, PasswordResetToken
+│   │   ├── models/          # User, Subject, Assignment, Group, UserGroup, Role, PasswordResetToken, AuditLog
 │   │   ├── routes/          # auth, users, subjects, assignments, groups
 │   │   ├── services/
+│   │   │   ├── auditCleanup.js # Daily deletion of old history
 │   │   │   └── email.js     # Nodemailer email service
 │   │   └── server.js        # App entry point
 │   ├── tests/unit/

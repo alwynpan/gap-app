@@ -9,7 +9,6 @@ jest.mock('../../src/models/User', () => ({
   updateGroup: jest.fn(),
   updatePassword: jest.fn(),
   hashPassword: jest.fn(),
-  activate: jest.fn(),
   delete: jest.fn(),
   verifyPassword: jest.fn(),
 }));
@@ -204,7 +203,7 @@ describe('Auth Routes', () => {
       // Request succeeds — password is stripped, not rejected
       expect(mockReply.code).toHaveBeenCalledWith(201);
       // User is always created with password: null regardless of what was submitted
-      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ password: null }));
+      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ password: null }), { selfRegistered: true });
     });
 
     it('rejects invalid email format (no @ symbol)', async () => {
@@ -327,15 +326,18 @@ describe('Auth Routes', () => {
       await capturedHandlers['/auth/register']({ body: { ...validRegisterBody, studentId: 'S123' } }, mockReply);
 
       // User always created with null password
-      expect(User.create).toHaveBeenCalledWith({
-        username: 'newuser',
-        email: 'new@test.com',
-        password: null,
-        firstName: 'Test',
-        lastName: 'User',
-        studentId: 'S123',
-        roleId: '20000000-0000-4000-8000-000000000003',
-      });
+      expect(User.create).toHaveBeenCalledWith(
+        {
+          username: 'newuser',
+          email: 'new@test.com',
+          password: null,
+          firstName: 'Test',
+          lastName: 'User',
+          studentId: 'S123',
+          roleId: '20000000-0000-4000-8000-000000000003',
+        },
+        { selfRegistered: true }
+      );
       // Setup email always sent
       expect(PasswordResetToken.create).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'setup', 24);
       expect(sendPasswordSetupEmail).toHaveBeenCalled();
@@ -1005,7 +1007,6 @@ describe('Auth Routes', () => {
 
       expect(PasswordResetToken.markUsed).not.toHaveBeenCalled();
       expect(User.updatePassword).not.toHaveBeenCalled();
-      expect(User.activate).not.toHaveBeenCalled();
     });
 
     it('purges expired tokens before redeeming', async () => {

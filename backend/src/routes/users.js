@@ -323,24 +323,35 @@ async function usersRoutes(fastify, _options) {
         }
 
         // Always create user as pending — password must be set via the email link
-        const newUser = await User.create({
-          username,
-          email,
-          password: null,
-          firstName,
-          lastName,
-          studentId: effectiveStudentId,
-          roleId,
-        });
+        const audit = { actorId: request.user.id };
+        const newUser = await User.create(
+          {
+            username,
+            email,
+            password: null,
+            firstName,
+            lastName,
+            studentId: effectiveStudentId,
+            roleId,
+          },
+          audit
+        );
 
         const warnings = [];
         if (isUserRole) {
           for (const sid of subjectIds) {
-            await Subject.addUsers(sid, [newUser.id]);
+            try {
+              await Subject.addUsers(sid, [newUser.id], audit);
+            } catch (enrolError) {
+              // The account exists by now, so report it instead of failing the request
+              logger.error('Enrolment failed after user creation', { err: enrolError.message });
+              const reason = enrolError.statusCode ? enrolError.message : 'unexpected error';
+              warnings.push(`User created but not added to one of the subjects: ${reason}`);
+            }
           }
           if (groupId) {
             try {
-              await UserGroup.assignUserToGroup(newUser.id, groupId, { replace: true });
+              await UserGroup.assignUserToGroup(newUser.id, groupId, { replace: true }, audit);
             } catch (placementError) {
               // Don't fail the request — the user was created and enrolled successfully
               logger.error('Group placement failed after user creation', { err: placementError.message });
@@ -351,7 +362,7 @@ async function usersRoutes(fastify, _options) {
           }
         } else if (subjectsToManage.length > 0) {
           try {
-            await Subject.addManagedSubjects(newUser.id, subjectsToManage);
+            await Subject.addManagedSubjects(newUser.id, subjectsToManage, audit);
           } catch (scopeError) {
             // The account exists by now, so report it instead of failing the request
             logger.error('Setting managed subjects failed after user creation', { err: scopeError.message });
@@ -365,7 +376,7 @@ async function usersRoutes(fastify, _options) {
         if (shouldSendEmail) {
           let delivered = false;
           try {
-            const tokenRecord = await PasswordResetToken.create(newUser.id, 'setup', 24);
+            const tokenRecord = await PasswordResetToken.create(newUser.id, 'setup', 24, audit);
             delivered = await sendPasswordSetupEmail(newUser, tokenRecord.token);
           } catch (emailError) {
             logger.error('Failed to send setup email', { err: emailError.message });
@@ -445,7 +456,9 @@ async function usersRoutes(fastify, _options) {
         }
 
         if (body.groupId === null) {
-          const removed = await UserGroup.removeFromGroup(userId, body.assignmentId, body.expectedGroupId);
+          const removed = await UserGroup.removeFromGroup(userId, body.assignmentId, body.expectedGroupId, {
+            actorId: request.user.id,
+          });
           if (!removed) {
             return reply
               .code(409)
@@ -472,7 +485,7 @@ async function usersRoutes(fastify, _options) {
 
         // Atomic placement — enforces the regular user role and subject membership
         // (403), capacity (409) and existence (404) under row-level locks.
-        await UserGroup.assignUserToGroup(userId, body.groupId, { replace: true });
+        await UserGroup.assignUserToGroup(userId, body.groupId, { replace: true }, { actorId: request.user.id });
 
         return reply.send({
           message: 'User group updated successfully',
@@ -595,7 +608,7 @@ async function usersRoutes(fastify, _options) {
           }
         }
 
-        const updatedUser = await User.update(userId, updates);
+        const updatedUser = await User.update(userId, updates, { actorId: request.user.id });
 
         if (!updatedUser) {
           return reply.code(404).send({ error: 'User not found' });
@@ -666,7 +679,10 @@ async function usersRoutes(fastify, _options) {
           return reply.code(401).send({ error: 'Current password is incorrect' });
         }
 
-        await User.updatePassword(userId, newPassword);
+        const updated = await User.updatePassword(userId, newPassword, { actorId: request.user.id });
+        if (!updated) {
+          return reply.code(404).send({ error: 'User not found' });
+        }
 
         return reply.send({ message: 'Password updated successfully' });
       } catch (error) {
@@ -712,7 +728,7 @@ async function usersRoutes(fastify, _options) {
           return reply.code(400).send({ error: 'Cannot delete the built-in admin account' });
         }
 
-        const deletedUser = await User.delete(userId);
+        const deletedUser = await User.delete(userId, { actorId: request.user.id });
 
         if (!deletedUser) {
           return reply.code(404).send({ error: 'User not found' });
@@ -766,7 +782,7 @@ async function usersRoutes(fastify, _options) {
           return reply.code(400).send({ error: 'Cannot delete the built-in admin account' });
         }
 
-        const deleted = await User.bulkDelete(uniqueIds);
+        const deleted = await User.bulkDelete(uniqueIds, { actorId: request.user.id });
         return reply.send({ message: 'Users deleted successfully', deleted });
       } catch (error) {
         if (error.statusCode && error.statusCode < 500) {
@@ -847,6 +863,7 @@ async function usersRoutes(fastify, _options) {
           return reply.code(500).send({ error: 'User role not found' });
         }
 
+        const audit = { actorId: request.user.id, source: 'import' };
         let imported = 0;
         const errors = [];
         // Accounts that were created but whose setup email was not delivered
@@ -960,12 +977,16 @@ async function usersRoutes(fastify, _options) {
               const newStudentId = replaceStudentIds ? studentId || null : existing.student_id;
               // User.update leaves undefined fields alone, so the saved name stays
               const missingName = clearMissingNames ? MISSING_NAME : undefined;
-              await User.update(existing.id, {
-                email,
-                firstName: firstName || missingName,
-                lastName: lastName || missingName,
-                ...(replaceStudentIds ? { studentId: newStudentId } : {}),
-              });
+              await User.update(
+                existing.id,
+                {
+                  email,
+                  firstName: firstName || missingName,
+                  lastName: lastName || missingName,
+                  ...(replaceStudentIds ? { studentId: newStudentId } : {}),
+                },
+                audit
+              );
               // Keep maps in sync so subsequent rows in the same batch see current state
               const updatedEntry = {
                 ...existing,
@@ -1012,15 +1033,18 @@ async function usersRoutes(fastify, _options) {
               }
             }
 
-            const newUser = await User.create({
-              username,
-              email,
-              password: null,
-              firstName: firstName || MISSING_NAME,
-              lastName: lastName || MISSING_NAME,
-              studentId: studentId || null,
-              roleId: roleRecord.id,
-            });
+            const newUser = await User.create(
+              {
+                username,
+                email,
+                password: null,
+                firstName: firstName || MISSING_NAME,
+                lastName: lastName || MISSING_NAME,
+                studentId: studentId || null,
+                roleId: roleRecord.id,
+              },
+              audit
+            );
 
             // Keep maps in sync for within-batch duplicate detection
             const newEntry = { ...newUser, role_name: roleRecord.name };
@@ -1035,7 +1059,7 @@ async function usersRoutes(fastify, _options) {
               let reason = 'Email not sent: SMTP is not configured';
               let delivered = false;
               try {
-                const tokenRecord = await PasswordResetToken.create(newUser.id, 'setup', 24);
+                const tokenRecord = await PasswordResetToken.create(newUser.id, 'setup', 24, audit);
                 delivered = await sendPasswordSetupEmail(newUser, tokenRecord.token);
               } catch (emailError) {
                 logger.error('Failed to send setup email', { err: emailError.message });
@@ -1054,12 +1078,13 @@ async function usersRoutes(fastify, _options) {
         }
 
         // Enrolled separately so the response can say how many existing students joined
-        const importedMembers = await Subject.addUsers(subjectId, importedUserIds);
+        const importedMembers = await Subject.addUsers(subjectId, importedUserIds, audit);
         // A repeated row for a new student must not count that student as skipped too
         const importedIds = new Set(importedUserIds);
         const keptMembers = await Subject.addUsers(
           subjectId,
-          keptUserIds.filter((id) => !importedIds.has(id))
+          keptUserIds.filter((id) => !importedIds.has(id)),
+          audit
         );
 
         errors.sort((a, b) => a.row - b.row);
@@ -1072,6 +1097,12 @@ async function usersRoutes(fastify, _options) {
           emailErrors,
         });
       } catch (error) {
+        // Only adding the students to the subject gets here; the rows handle their own errors
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({
+            error: `Import stopped while adding students to the subject: ${error.message}. Accounts already created or updated were kept.`,
+          });
+        }
         logger.error('Import error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Import failed' });
       }
@@ -1138,7 +1169,7 @@ async function usersRoutes(fastify, _options) {
         const errors = [];
         for (const u of targets) {
           try {
-            const tokenRecord = await PasswordResetToken.create(u.id, 'setup', 24);
+            const tokenRecord = await PasswordResetToken.create(u.id, 'setup', 24, { actorId: request.user.id });
             // Only count real deliveries: with SMTP unconfigured nothing is sent,
             // and reporting success would leave accounts unreachable but "done".
             const delivered = await sendPasswordSetupEmail(u, tokenRecord.token);

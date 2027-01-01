@@ -5,6 +5,7 @@ const rateLimit = require('@fastify/rate-limit');
 const config = require('./config/index');
 const { logger } = require('./utils/logger');
 const User = require('./models/User');
+const { startAuditCleanup } = require('./services/auditCleanup');
 
 // Import routes
 const authRoutes = require('./routes/auth');
@@ -231,6 +232,7 @@ async function start() {
       port: config.app.port,
       host: config.app.host,
     });
+    startAuditCleanup();
 
     logger.info(`G.A.P. Backend server running at http://${config.app.host}:${config.app.port}`);
     logger.info(`Environment: ${config.app.nodeEnv}`);

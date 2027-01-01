@@ -9,10 +9,13 @@ jest.mock('../../../src/db/pool', () => ({
 const pool = require('../../../src/db/pool');
 
 const ASSIGNMENT_ID = 'a0000000-0000-4000-8000-000000000001';
+const AUDIT = { actorId: 'c0000000-0000-4000-8000-000000000001' };
 
 describe('Group Model', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // Writes run in a transaction; send their queries to the same mock
+    pool.connect.mockResolvedValue({ query: pool.query, release: jest.fn() });
   });
 
   describe('findAllByAssignment', () => {
@@ -198,7 +201,7 @@ describe('Group Model', () => {
       };
       pool.query.mockResolvedValue({ rows: [mockGroup] });
 
-      const result = await Group.create(ASSIGNMENT_ID, 'New Group');
+      const result = await Group.create(ASSIGNMENT_ID, 'New Group', true, null, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO groups'), [
         ASSIGNMENT_ID,
@@ -220,7 +223,7 @@ describe('Group Model', () => {
       };
       pool.query.mockResolvedValue({ rows: [mockGroup] });
 
-      const result = await Group.create(ASSIGNMENT_ID, 'Disabled Group', false);
+      const result = await Group.create(ASSIGNMENT_ID, 'Disabled Group', false, null, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO groups'), [
         ASSIGNMENT_ID,
@@ -241,7 +244,7 @@ describe('Group Model', () => {
       };
       pool.query.mockResolvedValue({ rows: [mockGroup] });
 
-      const result = await Group.create(ASSIGNMENT_ID, 'Limited Group', true, 5);
+      const result = await Group.create(ASSIGNMENT_ID, 'Limited Group', true, 5, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO groups'), [
         ASSIGNMENT_ID,
@@ -257,105 +260,87 @@ describe('Group Model', () => {
       uniqueErr.code = '23505';
       pool.query.mockRejectedValue(uniqueErr);
 
-      await expect(Group.create(ASSIGNMENT_ID, 'Dup Group')).rejects.toMatchObject({ code: '23505' });
+      await expect(Group.create(ASSIGNMENT_ID, 'Dup Group', true, null, AUDIT)).rejects.toMatchObject({
+        code: '23505',
+      });
     });
   });
 
-  describe('update', () => {
-    it('updates group with all fields including maxMembers', async () => {
-      const mockUpdatedGroup = {
-        id: '10000000-0000-4000-8000-000000000001',
-        name: 'Updated',
-        enabled: false,
-        max_members: 10,
-      };
-      pool.query.mockResolvedValue({ rows: [mockUpdatedGroup] });
+  describe('updateWithCapacityCheck', () => {
+    const GROUP_ID = '10000000-0000-4000-8000-000000000001';
+    const before = { name: 'Original', enabled: true, max_members: 5 };
 
-      const result = await Group.update('10000000-0000-4000-8000-000000000001', {
-        name: 'Updated',
-        enabled: false,
-        maxMembers: 10,
+    /** Answer each statement by its text, so the tests do not depend on the order. */
+    const answer = ({ locked = [before], count = 0, updated = { id: GROUP_ID, ...before } } = {}) =>
+      pool.query.mockImplementation((sql) => {
+        if (sql.includes('FOR UPDATE')) {
+          return Promise.resolve({ rows: locked });
+        }
+        if (sql.includes('COUNT(*)')) {
+          return Promise.resolve({ rows: [{ count }] });
+        }
+        return Promise.resolve({ rows: [updated] });
       });
+    const callWith = (text) => pool.query.mock.calls.find(([sql]) => sql.includes(text));
 
-      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE groups'), [
-        'Updated',
-        false,
-        10,
-        '10000000-0000-4000-8000-000000000001',
-      ]);
-      expect(result).toEqual(mockUpdatedGroup);
+    it('updates every given field', async () => {
+      const updated = { id: GROUP_ID, name: 'Updated', enabled: false, max_members: 10 };
+      answer({ updated });
+
+      const result = await Group.updateWithCapacityCheck(
+        GROUP_ID,
+        { name: 'Updated', enabled: false, maxMembers: 10 },
+        AUDIT
+      );
+
+      expect(callWith('UPDATE groups SET')[1]).toEqual(['Updated', false, 10, GROUP_ID]);
+      expect(result).toEqual(updated);
     });
 
-    it('updates group with name only', async () => {
-      const mockUpdatedGroup = {
-        id: '10000000-0000-4000-8000-000000000001',
-        name: 'New Name',
-        enabled: true,
-      };
-      pool.query.mockResolvedValue({ rows: [mockUpdatedGroup] });
+    it.each([
+      [{ name: 'New Name' }, 'name = $1', 'New Name'],
+      [{ enabled: false }, 'enabled = $1', false],
+    ])('updates only the given field: %p', async (updates, column, value) => {
+      answer();
 
-      const result = await Group.update('10000000-0000-4000-8000-000000000001', { name: 'New Name' });
+      await Group.updateWithCapacityCheck(GROUP_ID, updates, AUDIT);
 
-      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE groups'), [
-        'New Name',
-        '10000000-0000-4000-8000-000000000001',
-      ]);
-      expect(result).toEqual(mockUpdatedGroup);
+      const [sql, values] = callWith('UPDATE groups SET');
+      expect(sql).toContain(`SET ${column}, updated_at`);
+      expect(values).toEqual([value, GROUP_ID]);
     });
 
-    it('updates group with enabled only', async () => {
-      const mockUpdatedGroup = {
-        id: '10000000-0000-4000-8000-000000000001',
-        name: 'Original',
-        enabled: false,
-      };
-      pool.query.mockResolvedValue({ rows: [mockUpdatedGroup] });
+    it('removes the limit without counting members', async () => {
+      answer({ count: 99, updated: { id: GROUP_ID, ...before, max_members: null } });
 
-      const result = await Group.update('10000000-0000-4000-8000-000000000001', { enabled: false });
+      await Group.updateWithCapacityCheck(GROUP_ID, { maxMembers: null }, AUDIT);
 
-      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE groups'), [
-        false,
-        '10000000-0000-4000-8000-000000000001',
-      ]);
-      expect(result).toEqual(mockUpdatedGroup);
+      expect(callWith('UPDATE groups SET')[1]).toEqual([null, GROUP_ID]);
+      expect(callWith('COUNT(*)')).toBeUndefined();
     });
 
-    it('can set maxMembers to null (unlimited)', async () => {
-      const mockUpdatedGroup = {
-        id: '10000000-0000-4000-8000-000000000001',
-        name: 'Group',
-        max_members: null,
-      };
-      pool.query.mockResolvedValue({ rows: [mockUpdatedGroup] });
+    it('refuses a limit below the number of members and rolls back', async () => {
+      answer({ count: 3 });
 
-      const result = await Group.update('10000000-0000-4000-8000-000000000001', { maxMembers: null });
-
-      expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('max_members'), [
-        null,
-        '10000000-0000-4000-8000-000000000001',
-      ]);
-      expect(result).toEqual(mockUpdatedGroup);
+      await expect(Group.updateWithCapacityCheck(GROUP_ID, { maxMembers: 2 }, AUDIT)).rejects.toMatchObject({
+        statusCode: 400,
+      });
+      expect(callWith('UPDATE groups SET')).toBeUndefined();
+      expect(pool.query).toHaveBeenLastCalledWith('ROLLBACK');
     });
 
-    it('returns result from findById when no fields to update', async () => {
-      const mockGroup = {
-        id: '10000000-0000-4000-8000-000000000001',
-        name: 'Group',
-        member_count: 2,
-      };
-      pool.query.mockResolvedValue({ rows: [mockGroup] });
+    it('changes nothing when no field is given', async () => {
+      answer();
 
-      const result = await Group.update('10000000-0000-4000-8000-000000000001', {});
-
-      expect(result).toEqual(mockGroup);
+      expect(await Group.updateWithCapacityCheck(GROUP_ID, {}, AUDIT)).toEqual({ id: GROUP_ID, ...before });
+      expect(callWith('UPDATE groups SET')).toBeUndefined();
     });
 
-    it('returns undefined when group not found', async () => {
-      pool.query.mockResolvedValue({ rows: [] });
+    it('returns null when the group is gone', async () => {
+      answer({ locked: [] });
 
-      const result = await Group.update('10000000-0000-4000-8000-000000000999', { name: 'New Name' });
-
-      expect(result).toBeUndefined();
+      expect(await Group.updateWithCapacityCheck(GROUP_ID, { name: 'New Name' }, AUDIT)).toBeNull();
+      expect(callWith('UPDATE groups SET')).toBeUndefined();
     });
   });
 
@@ -368,10 +353,10 @@ describe('Group Model', () => {
       };
       pool.query.mockResolvedValue({ rows: [mockDeletedGroup] });
 
-      const result = await Group.delete('10000000-0000-4000-8000-000000000001');
+      const result = await Group.delete('10000000-0000-4000-8000-000000000001', AUDIT);
 
-      expect(pool.query).toHaveBeenCalledWith('DELETE FROM groups WHERE id = $1 RETURNING *', [
-        '10000000-0000-4000-8000-000000000001',
+      expect(pool.query).toHaveBeenCalledWith('DELETE FROM groups WHERE id = ANY($1) RETURNING *', [
+        ['10000000-0000-4000-8000-000000000001'],
       ]);
       expect(result).toEqual(mockDeletedGroup);
     });
@@ -379,7 +364,7 @@ describe('Group Model', () => {
     it('returns undefined when group not found', async () => {
       pool.query.mockResolvedValue({ rows: [] });
 
-      const result = await Group.delete('10000000-0000-4000-8000-000000000999');
+      const result = await Group.delete('10000000-0000-4000-8000-000000000999', AUDIT);
 
       expect(result).toBeUndefined();
     });
@@ -448,24 +433,26 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockResolvedValueOnce({ rows: [row1] }) // INSERT Group A
         .mockResolvedValueOnce({ rows: [row2] }) // INSERT Group B
+        .mockResolvedValueOnce() // history
         .mockResolvedValueOnce(); // COMMIT
 
-      const result = await Group.bulkCreate(ASSIGNMENT_ID, input);
+      const result = await Group.bulkCreate(ASSIGNMENT_ID, input, AUDIT);
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
       expect(mockClient.query).toHaveBeenNthCalledWith(
-        2,
+        3,
         'INSERT INTO groups (assignment_id, name, enabled, max_members) VALUES ($1, $2, $3, $4) RETURNING *',
         [ASSIGNMENT_ID, 'Group A', true, null]
       );
       expect(mockClient.query).toHaveBeenNthCalledWith(
-        3,
+        4,
         'INSERT INTO groups (assignment_id, name, enabled, max_members) VALUES ($1, $2, $3, $4) RETURNING *',
         [ASSIGNMENT_ID, 'Group B', false, 5]
       );
-      expect(mockClient.query).toHaveBeenNthCalledWith(4, 'COMMIT');
+      expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
       expect(mockClient.release).toHaveBeenCalled();
       expect(result).toEqual([row1, row2]);
     });
@@ -482,12 +469,26 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockResolvedValueOnce({ rows: [row] }) // INSERT
+        .mockResolvedValueOnce() // history
         .mockResolvedValueOnce(); // COMMIT
 
-      await Group.bulkCreate(ASSIGNMENT_ID, input);
+      await Group.bulkCreate(ASSIGNMENT_ID, input, AUDIT);
 
       expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
+      expect(mockClient.release).toHaveBeenCalled();
+    });
+
+    it('saves nothing when the assignment is gone', async () => {
+      mockClient.query.mockResolvedValue({ rows: [] });
+
+      await expect(
+        Group.bulkCreate(ASSIGNMENT_ID, [{ name: 'Late', enabled: true, maxMembers: null }], AUDIT)
+      ).rejects.toMatchObject({ message: 'Assignment not found', statusCode: 404 });
+
+      expect(mockClient.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT'), expect.anything());
+      expect(mockClient.query).toHaveBeenLastCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalled();
     });
 
@@ -501,10 +502,11 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockRejectedValueOnce(uniqueErr) // INSERT fails
         .mockResolvedValueOnce(); // ROLLBACK
 
-      await expect(Group.bulkCreate(ASSIGNMENT_ID, input)).rejects.toMatchObject({ code: '23505' });
+      await expect(Group.bulkCreate(ASSIGNMENT_ID, input, AUDIT)).rejects.toMatchObject({ code: '23505' });
 
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalled();
@@ -516,10 +518,11 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockRejectedValueOnce(dbErr) // INSERT fails
         .mockResolvedValueOnce(); // ROLLBACK
 
-      await expect(Group.bulkCreate(ASSIGNMENT_ID, input)).rejects.toThrow('Connection lost');
+      await expect(Group.bulkCreate(ASSIGNMENT_ID, input, AUDIT)).rejects.toThrow('Connection lost');
 
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalled();
@@ -537,10 +540,12 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockResolvedValueOnce({ rows: [row] }) // INSERT
+        .mockResolvedValueOnce() // history
         .mockResolvedValueOnce(); // COMMIT
 
-      const result = await Group.bulkCreate(ASSIGNMENT_ID, input);
+      const result = await Group.bulkCreate(ASSIGNMENT_ID, input, AUDIT);
 
       expect(result).toEqual([row]);
     });
@@ -548,12 +553,13 @@ describe('Group Model', () => {
     it('returns empty array and commits when input is empty', async () => {
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockResolvedValueOnce(); // COMMIT
 
-      const result = await Group.bulkCreate(ASSIGNMENT_ID, []);
+      const result = await Group.bulkCreate(ASSIGNMENT_ID, [], AUDIT);
 
       expect(mockClient.query).toHaveBeenNthCalledWith(1, 'BEGIN');
-      expect(mockClient.query).toHaveBeenNthCalledWith(2, 'COMMIT');
+      expect(mockClient.query).toHaveBeenNthCalledWith(3, 'COMMIT');
       expect(mockClient.release).toHaveBeenCalled();
       expect(result).toEqual([]);
     });
@@ -565,11 +571,12 @@ describe('Group Model', () => {
 
       mockClient.query
         .mockResolvedValueOnce() // BEGIN
+        .mockResolvedValueOnce({ rows: [{}] }) // lock assignment
         .mockRejectedValueOnce(dbErr) // INSERT fails
         .mockRejectedValueOnce(rollbackErr); // ROLLBACK also throws
 
       // When ROLLBACK itself throws, that error propagates (the finally block still releases)
-      await expect(Group.bulkCreate(ASSIGNMENT_ID, input)).rejects.toThrow('Rollback failed');
+      await expect(Group.bulkCreate(ASSIGNMENT_ID, input, AUDIT)).rejects.toThrow('Rollback failed');
 
       expect(mockClient.release).toHaveBeenCalled();
     });
@@ -577,18 +584,18 @@ describe('Group Model', () => {
 
   describe('bulkDelete', () => {
     it('executes DELETE … WHERE id = ANY and returns row count', async () => {
-      pool.query.mockResolvedValue({ rowCount: 3 });
+      pool.query.mockResolvedValue({ rows: [{ id: 'id1' }, { id: 'id2' }, { id: 'id3' }] });
 
-      const result = await Group.bulkDelete(['id1', 'id2', 'id3']);
+      const result = await Group.bulkDelete(['id1', 'id2', 'id3'], AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('DELETE FROM groups'), [['id1', 'id2', 'id3']]);
       expect(result).toBe(3);
     });
 
     it('returns 0 when no rows matched', async () => {
-      pool.query.mockResolvedValue({ rowCount: 0 });
+      pool.query.mockResolvedValue({ rows: [] });
 
-      const result = await Group.bulkDelete(['nonexistent-id']);
+      const result = await Group.bulkDelete(['nonexistent-id'], AUDIT);
 
       expect(result).toBe(0);
     });
@@ -596,7 +603,7 @@ describe('Group Model', () => {
     it('propagates DB error', async () => {
       pool.query.mockRejectedValue(new Error('connection refused'));
 
-      await expect(Group.bulkDelete(['id1'])).rejects.toThrow('connection refused');
+      await expect(Group.bulkDelete(['id1'], AUDIT)).rejects.toThrow('connection refused');
     });
   });
 
@@ -696,7 +703,7 @@ describe('Group Model', () => {
   });
 
   describe('removed methods', () => {
-    it.each(['findAll', 'findEnabled', 'assignUserToGroup', 'getExportMappings', 'getMembers'])(
+    it.each(['findAll', 'findEnabled', 'update', 'assignUserToGroup', 'getExportMappings', 'getMembers'])(
       'no longer exposes %s (moved or removed)',
       (method) => {
         expect(Group[method]).toBeUndefined();

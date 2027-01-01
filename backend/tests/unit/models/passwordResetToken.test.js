@@ -46,6 +46,17 @@ describe('PasswordResetToken Model', () => {
       expect(callWith('INSERT INTO')[1]).toEqual([USER_ID, expect.any(String), 'reset', expect.any(Date)]);
     });
 
+    // Anyone can ask for a link, so only a request by staff belongs in the history
+    it('records a setup email only when the caller says who sent it', async () => {
+      await PasswordResetToken.create(USER_ID, 'reset', 1);
+      expect(callWith('INSERT INTO audit_log')).toBeUndefined();
+
+      await PasswordResetToken.create(USER_ID, 'setup', 24, { actorId: 'staff-id' });
+      const [, [actorId, rows]] = callWith('INSERT INTO audit_log');
+      expect(actorId).toBe('staff-id');
+      expect(JSON.parse(rows)).toEqual([{ action: 'user.setup_email_requested', userId: USER_ID }]);
+    });
+
     it('rolls back so a failed insert keeps the earlier link valid', async () => {
       mockClient.query.mockImplementation((sql) =>
         sql.includes('INSERT INTO') ? Promise.reject(new Error('insert failed')) : Promise.resolve({ rows: [] })

@@ -1,4 +1,8 @@
 const pool = require('../db/pool');
+const { withTransaction } = require('../db/transaction');
+const AuditLog = require('./AuditLog');
+
+const { ACTIONS } = AuditLog;
 
 const MEMBER_COUNT_SUBQUERY = '(SELECT COUNT(*) FROM user_groups WHERE group_id = g.id)::int';
 
@@ -23,6 +27,64 @@ function buildUpdate(updates) {
   }
 
   return { setClauses, values };
+}
+
+/** The history entry for an update, or none when every value stayed the same. */
+function describeUpdate(before, after) {
+  const fields = Object.entries(UPDATABLE_FIELDS)
+    // eslint-disable-next-line security/detect-object-injection
+    .filter(([, dbCol]) => before[dbCol] !== after[dbCol])
+    .map(([jsKey]) => jsKey);
+  if (fields.length === 0) {
+    return [];
+  }
+  const details = {
+    fields,
+    ...(fields.includes('name') && { previousName: before.name }),
+    ...(fields.includes('enabled') && { enabled: after.enabled }),
+    ...(fields.includes('maxMembers') && { maxMembers: { from: before.max_members, to: after.max_members } }),
+  };
+  return [{ action: ACTIONS.GROUP_UPDATED, groupId: after.id, details }];
+}
+
+/** The history entries for a deleted group: the group itself, then everyone who was in it. */
+function describeDeletion(groupId, members) {
+  return [
+    { action: ACTIONS.GROUP_DELETED, groupId, details: { groupMembers: members.length } },
+    ...members.map((m) => ({
+      action: ACTIONS.GROUP_MEMBER_REMOVED,
+      userId: m.user_id,
+      groupId,
+      details: { cause: ACTIONS.GROUP_DELETED },
+    })),
+  ];
+}
+
+/** Lock, record and delete the groups that exist. Returns the deleted rows. */
+function deleteGroups(ids, audit) {
+  return withTransaction(async (client) => {
+    // Locked in id order, so two bulk deletions cannot deadlock
+    const { rows: doomed } = await client.query('SELECT id FROM groups WHERE id = ANY($1) ORDER BY id FOR UPDATE', [
+      ids,
+    ]);
+    // Taken from the rows deleted here, because a member may be leaving right now
+    const { rows: members } = await client.query(
+      'DELETE FROM user_groups WHERE group_id = ANY($1) RETURNING group_id, user_id',
+      [ids]
+    );
+    await AuditLog.record(
+      client,
+      audit,
+      doomed.flatMap(({ id }) =>
+        describeDeletion(
+          id,
+          members.filter((m) => m.group_id === id)
+        )
+      )
+    );
+    const result = await client.query('DELETE FROM groups WHERE id = ANY($1) RETURNING *', [ids]);
+    return result.rows;
+  });
 }
 
 class Group {
@@ -64,29 +126,10 @@ class Group {
     return result.rows;
   }
 
-  static async create(assignmentId, name, enabled = true, maxMembers = null) {
-    const result = await pool.query(
-      'INSERT INTO groups (assignment_id, name, enabled, max_members) VALUES ($1, $2, $3, $4) RETURNING *',
-      [assignmentId, name, enabled, maxMembers]
-    );
-    return result.rows[0];
-  }
-
-  static async update(id, updates) {
-    const { setClauses, values } = buildUpdate(updates);
-
-    if (setClauses.length === 0) {
-      return this.findById(id);
-    }
-
-    setClauses.push(`updated_at = CURRENT_TIMESTAMP`);
-    values.push(id);
-
-    const result = await pool.query(
-      `UPDATE groups SET ${setClauses.join(', ')} WHERE id = $${values.length} RETURNING *`,
-      values
-    );
-    return result.rows[0];
+  /** @param {import('./AuditLog').Audit} audit */
+  static async create(assignmentId, name, enabled, maxMembers, audit) {
+    const [group] = await this.bulkCreate(assignmentId, [{ name, enabled, maxMembers }], audit);
+    return group;
   }
 
   /**
@@ -99,15 +142,16 @@ class Group {
    *
    * @param {string} id
    * @param {{name?: string, enabled?: boolean, maxMembers?: number|null}} updates
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<object|null>} The updated row, or null when the group is gone.
    * @throws {Error} statusCode 400 when the new limit is below the current count.
    */
-  static async updateWithCapacityCheck(id, updates) {
+  static async updateWithCapacityCheck(id, updates, audit) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
 
-      const locked = await client.query('SELECT id FROM groups WHERE id = $1 FOR UPDATE', [id]);
+      const locked = await client.query('SELECT name, enabled, max_members FROM groups WHERE id = $1 FOR UPDATE', [id]);
       if (locked.rows.length === 0) {
         await client.query('COMMIT');
         return null;
@@ -137,6 +181,7 @@ class Group {
         `UPDATE groups SET ${setClauses.join(', ')} WHERE id = $${values.length} RETURNING *`,
         values
       );
+      await AuditLog.record(client, audit, describeUpdate(locked.rows[0], result.rows[0]));
 
       await client.query('COMMIT');
       return result.rows[0];
@@ -148,9 +193,10 @@ class Group {
     }
   }
 
-  static async delete(id) {
-    const result = await pool.query('DELETE FROM groups WHERE id = $1 RETURNING *', [id]);
-    return result.rows[0];
+  /** @param {import('./AuditLog').Audit} audit */
+  static async delete(id, audit) {
+    const rows = await deleteGroups([id], audit);
+    return rows[0];
   }
 
   static async getMemberCount(groupId) {
@@ -164,13 +210,17 @@ class Group {
    *
    * @param {string} assignmentId
    * @param {Array<{name: string, enabled: boolean, maxMembers: number|null}>} groups
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<Array>} The inserted rows.
+   * @throws {Error} statusCode 404 when the assignment is gone.
    */
-  static async bulkCreate(assignmentId, groups) {
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-
+  static bulkCreate(assignmentId, groups, audit) {
+    return withTransaction(async (client) => {
+      // The assignment may have been deleted since the caller checked it
+      const assignment = await client.query('SELECT 1 FROM assignments WHERE id = $1 FOR KEY SHARE', [assignmentId]);
+      if (assignment.rows.length === 0) {
+        throw Object.assign(new Error('Assignment not found'), { statusCode: 404 });
+      }
       const created = [];
       for (const { name, enabled, maxMembers } of groups) {
         const result = await client.query(
@@ -179,26 +229,25 @@ class Group {
         );
         created.push(result.rows[0]);
       }
-
-      await client.query('COMMIT');
+      await AuditLog.record(
+        client,
+        audit,
+        created.map((g) => ({ action: ACTIONS.GROUP_CREATED, groupId: g.id }))
+      );
       return created;
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   /**
-   * Delete multiple groups in a single query.
+   * Delete multiple groups in a single transaction.
    *
    * @param {string[]} ids
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<number>} Number of rows deleted.
    */
-  static async bulkDelete(ids) {
-    const result = await pool.query('DELETE FROM groups WHERE id = ANY($1)', [ids]);
-    return result.rowCount;
+  static async bulkDelete(ids, audit) {
+    const rows = await deleteGroups(ids, audit);
+    return rows.length;
   }
 
   static async findByName(assignmentId, name) {

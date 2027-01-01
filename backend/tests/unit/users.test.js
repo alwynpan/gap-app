@@ -36,6 +36,7 @@ const PasswordResetToken = require('../../src/models/PasswordResetToken');
 const { sendPasswordResetEmail, sendPasswordSetupEmail } = require('../../src/services/email');
 
 describe('Users Routes', () => {
+  const ACTOR_ID = '00000000-0000-4000-8000-000000000099';
   const SUBJECT_ID = '30000000-0000-4000-8000-000000000001';
   const SUBJECT_ID_2 = '30000000-0000-4000-8000-000000000002';
   const ASSIGNMENT_ID = '40000000-0000-4000-8000-000000000001';
@@ -490,7 +491,7 @@ describe('Users Routes', () => {
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ body: { username: 'u1' } }, mockReply);
+      await handlers['/users_post']({ user: { id: ACTOR_ID, role: 'admin' }, body: { username: 'u1' } }, mockReply);
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: expect.any(String) });
     });
@@ -509,7 +510,10 @@ describe('Users Routes', () => {
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ body: { username: 'u1', email: 'u1@test.com', lastName: 'User' } }, mockReply);
+      await handlers['/users_post'](
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { username: 'u1', email: 'u1@test.com', lastName: 'User' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: expect.any(String) });
     });
@@ -520,7 +524,10 @@ describe('Users Routes', () => {
       const usersRoutes = require('../../src/routes/users');
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ body: { username: 'u1', email: 'u1@test.com', firstName: 'Test' } }, mockReply);
+      await handlers['/users_post'](
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { username: 'u1', email: 'u1@test.com', firstName: 'Test' } },
+        mockReply
+      );
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: expect.any(String) });
     });
@@ -544,14 +551,14 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, password: 'password123' } },
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { ...validCreateBody, password: 'password123' } },
         mockReply
       );
 
       // Request succeeds — password is stripped by schema, not rejected
       expect(mockReply.code).toHaveBeenCalledWith(201);
       // User is always created with password: null regardless of what was submitted
-      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ password: null }));
+      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ password: null }), { actorId: ACTOR_ID });
     });
 
     it('rejects when username already exists', async () => {
@@ -567,7 +574,10 @@ describe('Users Routes', () => {
       usersRoutes(mockFastify, {});
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ body: { ...validCreateBody, username: 'existing' } }, mockReply);
+      await handlers['/users_post'](
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { ...validCreateBody, username: 'existing' } },
+        mockReply
+      );
 
       expect(mockReply.code).toHaveBeenCalledWith(409);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Username already exists with a different email address' });
@@ -586,7 +596,10 @@ describe('Users Routes', () => {
       usersRoutes(mockFastify, {});
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ body: { ...validCreateBody, email: 'existing@test.com' } }, mockReply);
+      await handlers['/users_post'](
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { ...validCreateBody, email: 'existing@test.com' } },
+        mockReply
+      );
 
       expect(mockReply.code).toHaveBeenCalledWith(409);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Email already exists' });
@@ -610,22 +623,32 @@ describe('Users Routes', () => {
       usersRoutes(mockFastify, {});
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ body: { ...validCreateBody, studentId: 'S123' } }, mockReply);
+      await handlers['/users_post'](
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { ...validCreateBody, studentId: 'S123' } },
+        mockReply
+      );
 
       // Always creates with null password (no password allowed at creation time)
-      expect(User.create).toHaveBeenCalledWith({
-        username: 'newuser',
-        email: 'new@test.com',
-        password: null,
-        firstName: 'Test',
-        lastName: 'User',
-        studentId: 'S123',
-        roleId: '20000000-0000-4000-8000-000000000003',
-      });
+      expect(User.create).toHaveBeenCalledWith(
+        {
+          username: 'newuser',
+          email: 'new@test.com',
+          password: null,
+          firstName: 'Test',
+          lastName: 'User',
+          studentId: 'S123',
+          roleId: '20000000-0000-4000-8000-000000000003',
+        },
+        { actorId: ACTOR_ID }
+      );
       // Enrols the new user in every selected subject
-      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['00000000-0000-4000-8000-000000000001']);
+      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['00000000-0000-4000-8000-000000000001'], {
+        actorId: ACTOR_ID,
+      });
       // Always sends setup email
-      expect(PasswordResetToken.create).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'setup', 24);
+      expect(PasswordResetToken.create).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'setup', 24, {
+        actorId: ACTOR_ID,
+      });
       expect(sendPasswordSetupEmail).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(201);
     });
@@ -648,12 +671,12 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, sendSetupEmail: false } },
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { ...validCreateBody, sendSetupEmail: false } },
         mockReply
       );
 
       expect(mockReply.code).toHaveBeenCalledWith(201);
-      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ password: null }));
+      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ password: null }), { actorId: ACTOR_ID });
       expect(PasswordResetToken.create).not.toHaveBeenCalled();
       expect(sendPasswordSetupEmail).not.toHaveBeenCalled();
     });
@@ -677,12 +700,14 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, sendSetupEmail: true } },
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { ...validCreateBody, sendSetupEmail: true } },
         mockReply
       );
 
       expect(mockReply.code).toHaveBeenCalledWith(201);
-      expect(PasswordResetToken.create).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'setup', 24);
+      expect(PasswordResetToken.create).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'setup', 24, {
+        actorId: ACTOR_ID,
+      });
       expect(sendPasswordSetupEmail).toHaveBeenCalled();
     });
 
@@ -833,7 +858,10 @@ describe('Users Routes', () => {
       usersRoutes(mockFastify, {});
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ body: { ...validCreateBody, role: 'unknown' } }, mockReply);
+      await handlers['/users_post'](
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { ...validCreateBody, role: 'unknown' } },
+        mockReply
+      );
 
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: expect.stringContaining('Invalid') });
@@ -848,7 +876,7 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       const { subjectIds: _subjectIds, ...bodyWithoutSubjects } = validCreateBody;
-      await handlers['/users_post']({ user: { role: 'admin' }, body: bodyWithoutSubjects }, mockReply);
+      await handlers['/users_post']({ user: { id: ACTOR_ID, role: 'admin' }, body: bodyWithoutSubjects }, mockReply);
 
       expect(mockReply.code).toHaveBeenCalledWith(400);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Subject is required' });
@@ -863,7 +891,7 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, subjectIds: [] } },
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { ...validCreateBody, subjectIds: [] } },
         mockReply
       );
 
@@ -880,7 +908,7 @@ describe('Users Routes', () => {
       usersRoutes(mockFastify, {});
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ user: { role: 'admin' }, body: validCreateBody }, mockReply);
+      await handlers['/users_post']({ user: { id: ACTOR_ID, role: 'admin' }, body: validCreateBody }, mockReply);
 
       expect(mockReply.code).toHaveBeenCalledWith(404);
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Subject not found' });
@@ -915,7 +943,7 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, groupId: GROUP_ID } },
+        { user: { id: ACTOR_ID, role: 'admin' }, body: { ...validCreateBody, groupId: GROUP_ID } },
         mockReply
       );
 
@@ -933,7 +961,10 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        {
+          user: { id: ACTOR_ID, role: 'admin' },
+          body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
+        },
         mockReply
       );
 
@@ -951,7 +982,10 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        {
+          user: { id: ACTOR_ID, role: 'admin' },
+          body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
+        },
         mockReply
       );
 
@@ -970,7 +1004,10 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        {
+          user: { id: ACTOR_ID, role: 'admin' },
+          body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
+        },
         mockReply
       );
 
@@ -989,7 +1026,10 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        {
+          user: { id: ACTOR_ID, role: 'admin' },
+          body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
+        },
         mockReply
       );
 
@@ -1015,13 +1055,21 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        {
+          user: { id: ACTOR_ID, role: 'admin' },
+          body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
+        },
         mockReply
       );
 
-      expect(UserGroup.assignUserToGroup).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', GROUP_ID, {
-        replace: true,
-      });
+      expect(UserGroup.assignUserToGroup).toHaveBeenCalledWith(
+        '00000000-0000-4000-8000-000000000001',
+        GROUP_ID,
+        {
+          replace: true,
+        },
+        { actorId: ACTOR_ID }
+      );
       expect(mockReply.code).toHaveBeenCalledWith(201);
       expect(mockReply.send).toHaveBeenCalledWith(expect.not.objectContaining({ warning: expect.anything() }));
     });
@@ -1046,7 +1094,10 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        {
+          user: { id: ACTOR_ID, role: 'admin' },
+          body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
+        },
         mockReply
       );
 
@@ -1072,7 +1123,7 @@ describe('Users Routes', () => {
       usersRoutes(mockFastify, {});
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ user: { role: 'admin' }, body: validCreateBody }, mockReply);
+      await handlers['/users_post']({ user: { id: ACTOR_ID, role: 'admin' }, body: validCreateBody }, mockReply);
 
       expect(mockReply.code).toHaveBeenCalledWith(201);
       expect(mockReply.send).toHaveBeenCalledWith(
@@ -1093,7 +1144,10 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        {
+          user: { id: ACTOR_ID, role: 'admin' },
+          body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
+        },
         mockReply
       );
 
@@ -1116,7 +1170,10 @@ describe('Users Routes', () => {
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
-        { user: { role: 'admin' }, body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        {
+          user: { id: ACTOR_ID, role: 'admin' },
+          body: { ...validCreateBody, assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
+        },
         mockReply
       );
 
@@ -1157,7 +1214,9 @@ describe('Users Routes', () => {
       );
 
       expect(Subject.findById).toHaveBeenCalledWith(SUBJECT_ID);
-      expect(Subject.addManagedSubjects).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000005', [SUBJECT_ID]);
+      expect(Subject.addManagedSubjects).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000005', [SUBJECT_ID], {
+        actorId: '00000000-0000-4000-8000-000000000001',
+      });
       expect(Subject.addUsers).not.toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(201);
     });
@@ -1230,6 +1289,44 @@ describe('Users Routes', () => {
       expect(User.create).not.toHaveBeenCalled();
     });
 
+    // The account exists by then, so the other subjects must still be tried
+    it.each([
+      ['names our own reason', Object.assign(new Error('Subject not found'), { statusCode: 404 }), 'Subject not found'],
+      ['hides a database error', new Error('relation "secret" failed'), 'unexpected error'],
+    ])('warns when a student cannot be added to one subject, and %s', async (_title, failure, reason) => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      const otherSubjectId = '30000000-0000-4000-8000-000000000099';
+      const userId = '00000000-0000-4000-8000-000000000005';
+      const audit = { actorId: '00000000-0000-4000-8000-000000000001' };
+      Subject.addUsers.mockRejectedValueOnce(failure);
+      User.create.mockResolvedValue({ id: userId, username: 'newstudent' });
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      await handlers['/users_post'](
+        {
+          user: { id: audit.actorId, role: 'admin' },
+          body: {
+            username: 'newstudent',
+            email: 'student@test.com',
+            firstName: 'Test',
+            lastName: 'User',
+            subjectIds: [SUBJECT_ID, otherSubjectId],
+            sendSetupEmail: false,
+          },
+        },
+        mockReply
+      );
+
+      expect(mockReply.code).toHaveBeenCalledWith(201);
+      expect(mockReply.send.mock.calls[0][0].warning).toBe(
+        `User created but not added to one of the subjects: ${reason}`
+      );
+      expect(Subject.addUsers).toHaveBeenLastCalledWith(otherSubjectId, [userId], audit);
+    });
+
     it('ignores subjectIds and placement fields for subject_manager role', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);
@@ -1280,7 +1377,7 @@ describe('Users Routes', () => {
       usersRoutes(mockFastify, {});
 
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
-      await handlers['/users_post']({ body: validCreateBody }, mockReply);
+      await handlers['/users_post']({ user: { id: ACTOR_ID, role: 'admin' }, body: validCreateBody }, mockReply);
 
       expect(mockLogger.error).toHaveBeenCalled();
       expect(mockReply.code).toHaveBeenCalledWith(500);
@@ -1302,6 +1399,7 @@ describe('Users Routes', () => {
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
         {
+          user: { id: ACTOR_ID, role: 'admin' },
           body: {
             username: 'newuser',
             email: 'new@test.com',
@@ -1334,6 +1432,7 @@ describe('Users Routes', () => {
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users_post'](
         {
+          user: { id: ACTOR_ID, role: 'admin' },
           body: {
             username: 'newuser',
             email: 'new@test.com',
@@ -1386,7 +1485,11 @@ describe('Users Routes', () => {
       usersRoutes(mockFastify, {});
       const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
       await handlers['/users/:id/group_put'](
-        { params: { id: 'not-a-uuid' }, body: { assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID } },
+        {
+          user: { id: ACTOR_ID, role: 'admin' },
+          params: { id: 'not-a-uuid' },
+          body: { assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
+        },
         mockReply
       );
       expect(mockReply.code).toHaveBeenCalledWith(400);
@@ -1506,7 +1609,9 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(UserGroup.removeFromGroup).toHaveBeenCalledWith(TARGET_USER_ID, ASSIGNMENT_ID, GROUP_ID);
+      expect(UserGroup.removeFromGroup).toHaveBeenCalledWith(TARGET_USER_ID, ASSIGNMENT_ID, GROUP_ID, {
+        actorId: '00000000-0000-4000-8000-000000000009',
+      });
       expect(UserGroup.assignUserToGroup).not.toHaveBeenCalled();
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'User removed from group',
@@ -1568,7 +1673,12 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(UserGroup.assignUserToGroup).toHaveBeenCalledWith(TARGET_USER_ID, GROUP_ID, { replace: true });
+      expect(UserGroup.assignUserToGroup).toHaveBeenCalledWith(
+        TARGET_USER_ID,
+        GROUP_ID,
+        { replace: true },
+        { actorId: '00000000-0000-4000-8000-000000000009' }
+      );
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'User group updated successfully',
         user: { id: TARGET_USER_ID, username: 'test', assignmentId: ASSIGNMENT_ID, groupId: GROUP_ID },
@@ -1796,15 +1906,19 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(User.update).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000002', {
-        email: 'new@test.com',
-        firstName: undefined,
-        lastName: undefined,
-        studentId: undefined,
-        roleId: 'a0000000-0000-0000-0000-000000000001',
-        enabled: false,
-        status: 'inactive',
-      });
+      expect(User.update).toHaveBeenCalledWith(
+        '00000000-0000-4000-8000-000000000002',
+        {
+          email: 'new@test.com',
+          firstName: undefined,
+          lastName: undefined,
+          studentId: undefined,
+          roleId: 'a0000000-0000-0000-0000-000000000001',
+          enabled: false,
+          status: 'inactive',
+        },
+        { actorId: '00000000-0000-4000-8000-000000000001' }
+      );
     });
 
     it('subject_manager can edit their own profile', async () => {
@@ -1837,7 +1951,8 @@ describe('Users Routes', () => {
 
       expect(User.update).toHaveBeenCalledWith(
         '00000000-0000-4000-8000-000000000001',
-        expect.objectContaining({ firstName: 'Mina' })
+        expect.objectContaining({ firstName: 'Mina' }),
+        { actorId: '00000000-0000-4000-8000-000000000001' }
       );
     });
 
@@ -1927,7 +2042,8 @@ describe('Users Routes', () => {
 
       expect(User.update).toHaveBeenCalledWith(
         '00000000-0000-4000-8000-000000000001',
-        expect.objectContaining({ studentId: 'S99999' })
+        expect.objectContaining({ studentId: 'S99999' }),
+        { actorId: '00000000-0000-4000-8000-000000000001' }
       );
       expect(mockReply.code).not.toHaveBeenCalledWith(expect.stringMatching(/^4/));
     });
@@ -1967,7 +2083,8 @@ describe('Users Routes', () => {
       // role must not be passed through for a regular user caller
       expect(User.update).toHaveBeenCalledWith(
         '00000000-0000-4000-8000-000000000001',
-        expect.not.objectContaining({ roleId: expect.anything(), enabled: expect.anything() })
+        expect.not.objectContaining({ roleId: expect.anything(), enabled: expect.anything() }),
+        { actorId: '00000000-0000-4000-8000-000000000001' }
       );
     });
 
@@ -2149,7 +2266,8 @@ describe('Users Routes', () => {
         expect.objectContaining({
           enabled: false,
           status: 'inactive',
-        })
+        }),
+        { actorId: '00000000-0000-4000-8000-000000000001' }
       );
     });
 
@@ -2186,7 +2304,8 @@ describe('Users Routes', () => {
         expect.objectContaining({
           enabled: true,
           status: 'active',
-        })
+        }),
+        { actorId: '00000000-0000-4000-8000-000000000001' }
       );
     });
 
@@ -2223,7 +2342,8 @@ describe('Users Routes', () => {
         '00000000-0000-4000-8000-000000000002',
         expect.not.objectContaining({
           status: 'active',
-        })
+        }),
+        { actorId: '00000000-0000-4000-8000-000000000001' }
       );
     });
 
@@ -2260,7 +2380,8 @@ describe('Users Routes', () => {
         '00000000-0000-4000-8000-000000000002',
         expect.objectContaining({
           roleId: 'b0000000-0000-0000-0000-000000000003',
-        })
+        }),
+        { actorId: '00000000-0000-4000-8000-000000000001' }
       );
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'User updated successfully',
@@ -2306,11 +2427,15 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(User.update).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', {
-        email: 'newadmin@example.com',
-        firstName: 'New',
-        lastName: 'Admin',
-      });
+      expect(User.update).toHaveBeenCalledWith(
+        '00000000-0000-4000-8000-000000000001',
+        {
+          email: 'newadmin@example.com',
+          firstName: 'New',
+          lastName: 'Admin',
+        },
+        { actorId: '00000000-0000-4000-8000-000000000002' }
+      );
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'User updated successfully',
         user: expect.objectContaining({
@@ -2367,11 +2492,15 @@ describe('Users Routes', () => {
       );
 
       // Should succeed but not include studentId in updates
-      expect(User.update).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', {
-        email: 'new@test.com',
-        firstName: undefined,
-        lastName: undefined,
-      });
+      expect(User.update).toHaveBeenCalledWith(
+        '00000000-0000-4000-8000-000000000001',
+        {
+          email: 'new@test.com',
+          firstName: undefined,
+          lastName: undefined,
+        },
+        { actorId: '00000000-0000-4000-8000-000000000002' }
+      );
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'User updated successfully',
         user: expect.objectContaining({ id: '00000000-0000-4000-8000-000000000001' }),
@@ -2402,11 +2531,15 @@ describe('Users Routes', () => {
       );
 
       // Should succeed but not include groupId in updates
-      expect(User.update).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', {
-        email: 'new@test.com',
-        firstName: undefined,
-        lastName: undefined,
-      });
+      expect(User.update).toHaveBeenCalledWith(
+        '00000000-0000-4000-8000-000000000001',
+        {
+          email: 'new@test.com',
+          firstName: undefined,
+          lastName: undefined,
+        },
+        { actorId: '00000000-0000-4000-8000-000000000002' }
+      );
       expect(mockReply.send).toHaveBeenCalledWith({
         message: 'User updated successfully',
         user: expect.objectContaining({ id: '00000000-0000-4000-8000-000000000001' }),
@@ -2532,7 +2665,9 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(User.delete).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000002');
+      expect(User.delete).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000002', {
+        actorId: '00000000-0000-4000-8000-000000000001',
+      });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'User deleted successfully' });
     });
 
@@ -2802,8 +2937,33 @@ describe('Users Routes', () => {
         },
         mockReply
       );
-      expect(User.updatePassword).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'newpass123');
+      expect(User.updatePassword).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000001', 'newpass123', {
+        actorId: '00000000-0000-4000-8000-000000000001',
+      });
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Password updated successfully' });
+    });
+
+    it('returns 404 when the account is deleted before the update', async () => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      const userId = '00000000-0000-4000-8000-000000000001';
+      User.findById.mockResolvedValue({ id: userId, username: 'testuser' });
+      User.findByUsername.mockResolvedValue({ id: userId, password_hash: 'hashed' });
+      User.verifyPassword.mockResolvedValue(true);
+      User.updatePassword.mockResolvedValue(undefined);
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      await handlers['/users/:id/password_put'](
+        {
+          user: { id: userId, role: 'user' },
+          params: { id: userId },
+          body: { currentPassword: 'correct', newPassword: 'newpass123' },
+        },
+        mockReply
+      );
+      expect(mockReply.code).toHaveBeenCalledWith(404);
+      expect(mockReply.send).toHaveBeenCalledWith({ error: 'User not found' });
     });
 
     it('returns 404 when user not found', async () => {
@@ -3034,7 +3194,10 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['u-new', 'u-existing']);
+      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['u-new', 'u-existing'], {
+        actorId: '00000000-0000-4000-8000-000000000001',
+        source: 'import',
+      });
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 2,
         enrolled: 0,
@@ -3110,9 +3273,13 @@ describe('Users Routes', () => {
       );
 
       expect(User.create).toHaveBeenCalledWith(
-        expect.objectContaining({ username: 'newuser', email: 'new@test.com', password: null })
+        expect.objectContaining({ username: 'newuser', email: 'new@test.com', password: null }),
+        { actorId: '00000000-0000-4000-8000-000000000001', source: 'import' }
       );
-      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['00000000-0000-4000-8000-000000000002']);
+      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['00000000-0000-4000-8000-000000000002'], {
+        actorId: '00000000-0000-4000-8000-000000000001',
+        source: 'import',
+      });
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
         enrolled: 0,
@@ -3177,7 +3344,10 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(PasswordResetToken.create).toHaveBeenCalledWith('u2', 'setup', 24);
+      expect(PasswordResetToken.create).toHaveBeenCalledWith('u2', 'setup', 24, {
+        actorId: '00000000-0000-4000-8000-000000000001',
+        source: 'import',
+      });
       expect(sendPasswordSetupEmail).toHaveBeenCalledWith(newUser, 'rawtoken123');
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
@@ -3275,7 +3445,10 @@ describe('Users Routes', () => {
 
       expect(User.create).not.toHaveBeenCalled();
       expect(User.update).not.toHaveBeenCalled();
-      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['00000000-0000-4000-8000-000000000002']);
+      expect(Subject.addUsers).toHaveBeenCalledWith(SUBJECT_ID, ['00000000-0000-4000-8000-000000000002'], {
+        actorId: '00000000-0000-4000-8000-000000000001',
+        source: 'import',
+      });
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 0,
         enrolled: 1,
@@ -3314,7 +3487,8 @@ describe('Users Routes', () => {
 
       expect(User.update).toHaveBeenCalledWith(
         '00000000-0000-4000-8000-000000000002',
-        expect.objectContaining({ email: 'new@test.com', firstName: 'Ex', lastName: 'User' })
+        expect.objectContaining({ email: 'new@test.com', firstName: 'Ex', lastName: 'User' }),
+        { actorId: '00000000-0000-4000-8000-000000000001', source: 'import' }
       );
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
@@ -3471,7 +3645,10 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ firstName: 'Alice', lastName: '-' }));
+      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ firstName: 'Alice', lastName: '-' }), {
+        actorId: '00000000-0000-4000-8000-000000000001',
+        source: 'import',
+      });
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
         enrolled: 0,
@@ -3498,7 +3675,10 @@ describe('Users Routes', () => {
         mockReply
       );
 
-      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ firstName: '-', lastName: 'Smith' }));
+      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ firstName: '-', lastName: 'Smith' }), {
+        actorId: '00000000-0000-4000-8000-000000000001',
+        source: 'import',
+      });
       expect(mockReply.send).toHaveBeenCalledWith({
         imported: 1,
         enrolled: 0,
@@ -4208,10 +4388,10 @@ describe('Users Routes', () => {
         },
         reply
       );
-      expect(User.bulkDelete).toHaveBeenCalledWith([
-        '11111111-0000-4000-8000-000000000001',
-        '11111111-0000-4000-8000-000000000002',
-      ]);
+      expect(User.bulkDelete).toHaveBeenCalledWith(
+        ['11111111-0000-4000-8000-000000000001', '11111111-0000-4000-8000-000000000002'],
+        { actorId: '00000000-0000-4000-8000-000000000099' }
+      );
       expect(reply.send).toHaveBeenCalledWith({ message: 'Users deleted successfully', deleted: 2 });
     });
 
@@ -4227,7 +4407,7 @@ describe('Users Routes', () => {
         },
         reply
       );
-      expect(User.bulkDelete).toHaveBeenCalledWith([uid]);
+      expect(User.bulkDelete).toHaveBeenCalledWith([uid], { actorId: '00000000-0000-4000-8000-000000000099' });
       expect(reply.send).toHaveBeenCalledWith({ message: 'Users deleted successfully', deleted: 1 });
     });
 

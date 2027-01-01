@@ -1,5 +1,9 @@
 const pool = require('../db/pool');
 const bcrypt = require('bcryptjs');
+const { withTransaction } = require('../db/transaction');
+const AuditLog = require('./AuditLog');
+
+const { ACTIONS } = AuditLog;
 
 function normalizeBcryptRounds(value) {
   const parsed = Number.parseInt(value, 10);
@@ -14,6 +18,107 @@ const BCRYPT_ROUNDS = normalizeBcryptRounds(process.env.BCRYPT_ROUNDS || '12');
 // Arbitrary fixed key so every transaction that can remove an enabled admin
 // serializes on one lock.
 const ADMIN_INVARIANT_LOCK = 848223001;
+
+const UPDATABLE_FIELDS = {
+  username: 'username',
+  email: 'email',
+  firstName: 'first_name',
+  lastName: 'last_name',
+  studentId: 'student_id',
+  roleId: 'role_id',
+  enabled: 'enabled',
+  status: 'status',
+};
+
+async function assertEnabledAdminRemains(client) {
+  const { rows } = await client.query(
+    `SELECT COUNT(*)::int AS n
+     FROM users u JOIN roles r ON r.id = u.role_id
+     WHERE r.name = 'admin' AND u.enabled = true`
+  );
+  if (rows[0].n === 0) {
+    const err = new Error('Cannot disable or demote the last enabled admin account');
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
+/** Remove the access that does not fit the new role. Returns the history entries. */
+async function clearAccessForRole(client, userId, roleId) {
+  const { rows: groups } = await client.query(
+    `DELETE FROM user_groups
+     WHERE user_id = $1 AND EXISTS (SELECT 1 FROM roles WHERE id = $2 AND name <> 'user')
+     RETURNING group_id`,
+    [userId, roleId]
+  );
+  // Promoting someone again later must not bring old access back
+  const { rows: subjects } = await client.query(
+    `DELETE FROM subject_managers
+     WHERE user_id = $1 AND EXISTS (SELECT 1 FROM roles WHERE id = $2 AND name <> 'subject_manager')
+     RETURNING subject_id`,
+    [userId, roleId]
+  );
+  const details = { cause: ACTIONS.USER_UPDATED };
+  return [
+    ...groups.map((r) => ({ action: ACTIONS.GROUP_MEMBER_REMOVED, userId, groupId: r.group_id, details })),
+    ...subjects.map((r) => ({ action: ACTIONS.MANAGER_REMOVED, userId, subjectId: r.subject_id, details })),
+  ];
+}
+
+/** Remove accounts that are about to be deleted from everything. Returns the history entries. */
+async function removeAllAccess(client, ids) {
+  const { rows: subjects } = await client.query(
+    'DELETE FROM user_subjects WHERE user_id = ANY($1) RETURNING user_id, subject_id',
+    [ids]
+  );
+  const { rows: groups } = await client.query(
+    'DELETE FROM user_groups WHERE user_id = ANY($1) RETURNING user_id, group_id',
+    [ids]
+  );
+  const { rows: managed } = await client.query(
+    'DELETE FROM subject_managers WHERE user_id = ANY($1) RETURNING user_id, subject_id',
+    [ids]
+  );
+  const details = { cause: ACTIONS.USER_DELETED };
+  const ofSubject = (action) => (r) => ({ action, userId: r.user_id, subjectId: r.subject_id, details });
+  return [
+    ...subjects.map(ofSubject(ACTIONS.MEMBER_REMOVED)),
+    ...groups.map((r) => ({
+      action: ACTIONS.GROUP_MEMBER_REMOVED,
+      userId: r.user_id,
+      groupId: r.group_id,
+      details,
+    })),
+    ...managed.map(ofSubject(ACTIONS.MANAGER_REMOVED)),
+  ];
+}
+
+/**
+ * The history entry for an update, or none when every value stayed the same. It
+ * names the changed fields; only the role and the enabled flag, which are not
+ * personal data, keep their values.
+ */
+async function describeUpdate(client, before, after) {
+  const changed = Object.entries(UPDATABLE_FIELDS)
+    // eslint-disable-next-line security/detect-object-injection
+    .filter(([, dbCol]) => before[dbCol] !== after[dbCol])
+    .map(([jsKey]) => jsKey);
+  if (changed.length === 0) {
+    return [];
+  }
+  const details = { fields: changed.map((field) => (field === 'roleId' ? 'role' : field)) };
+  if (changed.includes('roleId')) {
+    const { rows } = await client.query('SELECT id, name FROM roles WHERE id = ANY($1)', [
+      [before.role_id, after.role_id],
+    ]);
+    const nameOf = (id) => rows.find((r) => r.id === id)?.name ?? null;
+    details.role = { from: nameOf(before.role_id), to: nameOf(after.role_id) };
+  }
+  if (changed.includes('enabled')) {
+    details.enabled = after.enabled;
+  }
+  return [{ action: ACTIONS.USER_UPDATED, userId: after.id, details }];
+}
 
 class User {
   static async findAll(filters = {}) {
@@ -184,7 +289,11 @@ class User {
     return result.rows;
   }
 
-  static async create(userData) {
+  /**
+   * @param {object} userData
+   * @param {import('./AuditLog').Audit|{selfRegistered: true}} audit
+   */
+  static async create(userData, audit) {
     const { username, email, password, firstName, lastName, studentId, roleId } = userData;
 
     // If no password provided the account starts as 'pending'; the user sets a password via email link
@@ -195,13 +304,21 @@ class User {
       status = 'active';
     }
 
-    const result = await pool.query(
-      `INSERT INTO users (username, email, password_hash, first_name, last_name, student_id, role_id, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING id, username, email, first_name, last_name, student_id, enabled, status, created_at`,
-      [username, email, passwordHash, firstName || username, lastName || username, studentId || null, roleId, status]
-    );
-    return result.rows[0];
+    return withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO users (username, email, password_hash, first_name, last_name, student_id, role_id, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id, username, email, first_name, last_name, student_id, enabled, status, created_at,
+                   (SELECT name FROM roles WHERE id = role_id) AS role_name`,
+        [username, email, passwordHash, firstName || username, lastName || username, studentId || null, roleId, status]
+      );
+      const user = rows[0];
+      const actor = audit?.selfRegistered ? { actorId: user.id } : audit;
+      await AuditLog.record(client, actor, [
+        { action: ACTIONS.USER_CREATED, userId: user.id, details: { role: user.role_name } },
+      ]);
+      return user;
+    });
   }
 
   /**
@@ -210,25 +327,15 @@ class User {
    * because only regular users can be group members. Changing it away from
    * subject manager clears the subjects they manage.
    *
+   * @param {import('./AuditLog').Audit} audit
    * @throws {Error} statusCode 400 when no enabled admin would remain.
    */
-  static async update(id, updates) {
+  static update(id, updates, audit) {
     const setClauses = [];
     const values = [];
     let paramIndex = 1;
 
-    const fieldMap = {
-      username: 'username',
-      email: 'email',
-      firstName: 'first_name',
-      lastName: 'last_name',
-      studentId: 'student_id',
-      roleId: 'role_id',
-      enabled: 'enabled',
-      status: 'status',
-    };
-
-    for (const [jsKey, dbCol] of Object.entries(fieldMap)) {
+    for (const [jsKey, dbCol] of Object.entries(UPDATABLE_FIELDS)) {
       // eslint-disable-next-line security/detect-object-injection
       if (updates[jsKey] !== undefined) {
         setClauses.push(`${dbCol} = $${paramIndex}`);
@@ -249,47 +356,24 @@ class User {
        RETURNING id, username, email, first_name, last_name, student_id, enabled, status, created_at, updated_at, role_id`;
 
     const canRemoveAdmin = updates.enabled === false || updates.roleId !== undefined;
-    if (!canRemoveAdmin) {
-      const result = await pool.query(sql, values);
-      return result.rows[0] || null;
-    }
-
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query('SELECT pg_advisory_xact_lock($1)', [ADMIN_INVARIANT_LOCK]);
-      const result = await client.query(sql, values);
-      const { rows: admins } = await client.query(
-        `SELECT COUNT(*)::int AS n
-         FROM users u JOIN roles r ON r.id = u.role_id
-         WHERE r.name = 'admin' AND u.enabled = true`
+    return withTransaction(async (client) => {
+      if (canRemoveAdmin) {
+        await client.query('SELECT pg_advisory_xact_lock($1)', [ADMIN_INVARIANT_LOCK]);
+      }
+      const { rows: before } = await client.query(
+        `SELECT username, email, first_name, last_name, student_id, role_id, enabled, status
+         FROM users WHERE id = $1 FOR UPDATE`,
+        [id]
       );
-      if (admins[0].n === 0) {
-        const err = new Error('Cannot disable or demote the last enabled admin account');
-        err.statusCode = 400;
-        throw err;
+      const { rows: after } = await client.query(sql, values);
+      if (canRemoveAdmin) {
+        await assertEnabledAdminRemains(client);
       }
-      if (updates.roleId !== undefined) {
-        await client.query(
-          `DELETE FROM user_groups
-           WHERE user_id = $1 AND EXISTS (SELECT 1 FROM roles WHERE id = $2 AND name <> 'user')`,
-          [id, updates.roleId]
-        );
-        // Promoting someone again later must not bring old access back
-        await client.query(
-          `DELETE FROM subject_managers
-           WHERE user_id = $1 AND EXISTS (SELECT 1 FROM roles WHERE id = $2 AND name <> 'subject_manager')`,
-          [id, updates.roleId]
-        );
-      }
-      await client.query('COMMIT');
-      return result.rows[0] || null;
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+      const cleared = updates.roleId !== undefined ? await clearAccessForRole(client, id, updates.roleId) : [];
+      const changes = after.length > 0 ? await describeUpdate(client, before[0], after[0]) : [];
+      await AuditLog.record(client, audit, [...changes, ...cleared]);
+      return after[0] || null;
+    });
   }
 
   /** Hash a password without writing it, for callers that own the transaction. */
@@ -297,20 +381,23 @@ class User {
     return bcrypt.hash(password, BCRYPT_ROUNDS);
   }
 
-  static async updatePassword(id, newPassword) {
+  /** @param {import('./AuditLog').Audit} audit */
+  static async updatePassword(id, newPassword, audit) {
     const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-    const result = await pool.query(
-      `UPDATE users
-       SET password_hash = $1, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $2 RETURNING id, username, email`,
-      [passwordHash, id]
-    );
-    return result.rows[0];
-  }
-
-  /** Activate a pending account (called after the user sets their password). */
-  static async activate(id) {
-    await pool.query(`UPDATE users SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = $1`, [id]);
+    return withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `UPDATE users
+         SET password_hash = $1, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2 RETURNING id, username, email`,
+        [passwordHash, id]
+      );
+      await AuditLog.record(
+        client,
+        audit,
+        rows.map(() => ({ action: ACTIONS.USER_PASSWORD_CHANGED, userId: id, details: { via: 'profile' } }))
+      );
+      return rows[0];
+    });
   }
 
   /**
@@ -320,10 +407,11 @@ class User {
    * survivor and both succeed.
    *
    * @param {string[]} ids
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<{deleted: number, rows: Array}>}
    * @throws {Error} statusCode 400 when no enabled admin would remain.
    */
-  static async deleteMany(ids) {
+  static async deleteMany(ids, audit) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -343,7 +431,10 @@ class User {
         throw err;
       }
 
+      const lostAccess = await removeAllAccess(client, ids);
       const result = await client.query('DELETE FROM users WHERE id = ANY($1) RETURNING *', [ids]);
+      const deleted = result.rows.map((u) => ({ action: ACTIONS.USER_DELETED, userId: u.id }));
+      await AuditLog.record(client, audit, [...deleted, ...lostAccess]);
       await client.query('COMMIT');
       return { deleted: result.rowCount, rows: result.rows };
     } catch (err) {
@@ -354,8 +445,9 @@ class User {
     }
   }
 
-  static async delete(id) {
-    const { rows } = await this.deleteMany([id]);
+  /** @param {import('./AuditLog').Audit} audit */
+  static async delete(id, audit) {
+    const { rows } = await this.deleteMany([id], audit);
     return rows[0];
   }
 
@@ -363,10 +455,11 @@ class User {
    * Delete multiple users, preserving the enabled-admin invariant.
    *
    * @param {string[]} ids
+   * @param {import('./AuditLog').Audit} audit
    * @returns {Promise<number>} Number of rows deleted.
    */
-  static async bulkDelete(ids) {
-    const { deleted } = await this.deleteMany(ids);
+  static async bulkDelete(ids, audit) {
+    const { deleted } = await this.deleteMany(ids, audit);
     return deleted;
   }
 

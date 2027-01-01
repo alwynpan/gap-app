@@ -16,7 +16,6 @@ jest.mock('../../src/models/User', () => ({
   update: jest.fn(),
   updateGroup: jest.fn(),
   updatePassword: jest.fn(),
-  activate: jest.fn(),
   delete: jest.fn(),
   verifyPassword: jest.fn(),
 }));
@@ -65,8 +64,19 @@ jest.mock('../../src/config/index', () => ({
   },
 }));
 
-const { buildServer } = require('../../src/server');
+// start() must not open a real port
+const mockListen = jest.fn();
+const mockApps = [];
+jest.mock('fastify', () => (options) => {
+  const app = jest.requireActual('fastify')(options);
+  app.listen = mockListen;
+  mockApps.push(app);
+  return app;
+});
+
+const { buildServer, start } = require('../../src/server');
 const User = require('../../src/models/User');
+const pool = require('../../src/db/pool');
 
 describe('Server', () => {
   let server;
@@ -100,6 +110,40 @@ describe('Server', () => {
 
       expect(response.statusCode).toBe(400);
       expect(JSON.parse(response.payload).message).toMatch(/json/i);
+    });
+  });
+
+  describe('start', () => {
+    let events;
+
+    beforeEach(() => {
+      events = [];
+      pool.query.mockImplementation(async (sql) => {
+        if (sql.startsWith('DELETE FROM audit_log')) {
+          events.push('clean-up');
+        }
+        return { rows: [], rowCount: 0 };
+      });
+    });
+
+    afterEach(() => mockApps.pop().close());
+
+    it('cleans up old history once the server is listening', async () => {
+      mockListen.mockImplementation(async () => events.push('listening'));
+
+      await start();
+
+      expect(events).toEqual(['listening', 'clean-up']);
+    });
+
+    it('stops without a clean-up when the port is not available', async () => {
+      const exit = jest.spyOn(process, 'exit').mockImplementation(() => {});
+      mockListen.mockRejectedValue(new Error('listen EADDRINUSE'));
+
+      await start();
+
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(events).toEqual([]);
     });
   });
 

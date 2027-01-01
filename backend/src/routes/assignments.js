@@ -131,13 +131,16 @@ async function assignmentsRoutes(fastify, _options) {
           return reply.code(409).send({ error: 'An assignment with this name already exists in this subject' });
         }
 
-        const assignment = await Assignment.create(body.subjectId, body.name);
+        const assignment = await Assignment.create(body.subjectId, body.name, { actorId: request.user.id });
         return reply.code(201).send({ message: 'Assignment created successfully', assignment });
       } catch (error) {
         // Migration 016 enforces case-insensitive names, so a concurrent create
         // loses the race here rather than at the application precheck.
         if (error.code === '23505') {
           return reply.code(409).send({ error: 'An assignment with this name already exists in this subject' });
+        }
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
         }
         logger.error('Create assignment error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to create assignment' });
@@ -188,7 +191,10 @@ async function assignmentsRoutes(fastify, _options) {
           }
         }
 
-        const updated = await Assignment.update(assignmentId, { name: body.name });
+        const updated = await Assignment.update(assignmentId, { name: body.name }, { actorId: request.user.id });
+        if (!updated) {
+          return reply.code(404).send({ error: 'Assignment not found' });
+        }
         return reply.send({ message: 'Assignment updated successfully', assignment: updated });
       } catch (error) {
         // Migration 016 enforces case-insensitive names, so a concurrent create
@@ -233,7 +239,7 @@ async function assignmentsRoutes(fastify, _options) {
           return reply;
         }
 
-        await Assignment.delete(assignmentId);
+        await Assignment.delete(assignmentId, { actorId: request.user.id });
         return reply.send({ message: 'Assignment deleted successfully' });
       } catch (error) {
         logger.error('Delete assignment error', { err: error.message, code: error.code });
@@ -312,7 +318,7 @@ async function assignmentsRoutes(fastify, _options) {
           return reply;
         }
 
-        const updated = await Assignment.setJoinLocked(assignmentId, body.joinLocked);
+        const updated = await Assignment.setJoinLocked(assignmentId, body.joinLocked, { actorId: request.user.id });
         if (!updated) {
           return reply.code(404).send({ error: 'Assignment not found' });
         }
@@ -467,6 +473,7 @@ async function assignmentsRoutes(fastify, _options) {
           return reply.code(400).send({ error: `Import exceeds maximum of ${MAX_IMPORT_MAPPINGS} rows` });
         }
 
+        const audit = { actorId: request.user.id, source: 'import' };
         let imported = 0;
         const skipped = [];
         const errors = [];
@@ -556,7 +563,7 @@ async function assignmentsRoutes(fastify, _options) {
               continue;
             }
 
-            await UserGroup.assignUserToGroup(user.id, group.id, { replace: true });
+            await UserGroup.assignUserToGroup(user.id, group.id, { replace: true }, audit);
             imported++;
           } catch (rowErr) {
             if (rowErr.statusCode === 403) {

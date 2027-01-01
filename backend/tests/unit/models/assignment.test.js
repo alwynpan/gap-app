@@ -9,10 +9,13 @@ const Assignment = require('../../../src/models/Assignment');
 const SUBJECT_ID = 's0000000-0000-0000-0000-000000000001';
 const ASSIGNMENT_ID = 'a0000000-0000-0000-0000-000000000001';
 const USER_ID = 'u0000000-0000-0000-0000-000000000001';
+const AUDIT = { actorId: 'c0000000-0000-4000-8000-000000000001' };
 
 describe('Assignment Model', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // Writes run in a transaction; send their queries to the same mock
+    pool.connect.mockResolvedValue({ query: pool.query, release: jest.fn() });
   });
 
   describe('findAll', () => {
@@ -73,17 +76,28 @@ describe('Assignment Model', () => {
       const row = { id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'A1' };
       pool.query.mockResolvedValue({ rows: [row] });
 
-      const result = await Assignment.create(SUBJECT_ID, 'A1');
+      const result = await Assignment.create(SUBJECT_ID, 'A1', AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO assignments'), [SUBJECT_ID, 'A1']);
       expect(result).toEqual(row);
+    });
+
+    it('saves nothing when the subject is gone', async () => {
+      pool.query.mockResolvedValue({ rows: [] });
+
+      await expect(Assignment.create(SUBJECT_ID, 'A1', AUDIT)).rejects.toMatchObject({
+        message: 'Subject not found',
+        statusCode: 404,
+      });
+      expect(pool.query).not.toHaveBeenCalledWith(expect.stringContaining('INSERT'), expect.anything());
+      expect(pool.query).toHaveBeenLastCalledWith('ROLLBACK');
     });
 
     it('propagates unique-constraint errors', async () => {
       const err = new Error('duplicate');
       err.code = '23505';
       pool.query.mockRejectedValue(err);
-      await expect(Assignment.create(SUBJECT_ID, 'Dup')).rejects.toMatchObject({ code: '23505' });
+      await expect(Assignment.create(SUBJECT_ID, 'Dup', AUDIT)).rejects.toMatchObject({ code: '23505' });
     });
   });
 
@@ -92,7 +106,7 @@ describe('Assignment Model', () => {
       const row = { id: ASSIGNMENT_ID, name: 'Renamed' };
       pool.query.mockResolvedValue({ rows: [row] });
 
-      const result = await Assignment.update(ASSIGNMENT_ID, { name: 'Renamed' });
+      const result = await Assignment.update(ASSIGNMENT_ID, { name: 'Renamed' }, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith(
         expect.stringContaining('UPDATE assignments SET'),
@@ -103,7 +117,7 @@ describe('Assignment Model', () => {
 
     it('falls back to findById when no fields provided', async () => {
       pool.query.mockResolvedValue({ rows: [{ id: ASSIGNMENT_ID }] });
-      await Assignment.update(ASSIGNMENT_ID, {});
+      await Assignment.update(ASSIGNMENT_ID, {}, AUDIT);
       expect(pool.query.mock.calls[0][0]).toEqual(expect.stringContaining('WHERE a.id = $1'));
     });
   });
@@ -113,7 +127,7 @@ describe('Assignment Model', () => {
       const row = { id: ASSIGNMENT_ID };
       pool.query.mockResolvedValue({ rows: [row] });
 
-      const result = await Assignment.delete(ASSIGNMENT_ID);
+      const result = await Assignment.delete(ASSIGNMENT_ID, AUDIT);
 
       expect(pool.query).toHaveBeenCalledWith('DELETE FROM assignments WHERE id = $1 RETURNING *', [ASSIGNMENT_ID]);
       expect(result).toEqual(row);

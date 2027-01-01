@@ -10,6 +10,7 @@ const pool = new Pool(dbConfig);
 const { createSQL } = require('./schema');
 
 const dropSQL = `
+DROP TABLE IF EXISTS audit_log CASCADE;
 DROP TABLE IF EXISTS user_groups CASCADE;
 DROP TABLE IF EXISTS subject_managers CASCADE;
 DROP TABLE IF EXISTS assignment_managers CASCADE;

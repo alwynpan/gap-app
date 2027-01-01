@@ -24,6 +24,8 @@ const {
   createAssignment,
   createGroup,
   addUserToSubject,
+  addUserToGroup,
+  loginAs,
   getPool,
 } = require('./helpers/db');
 
@@ -31,7 +33,11 @@ const UserGroup = require('../../src/models/UserGroup');
 const Assignment = require('../../src/models/Assignment');
 const Subject = require('../../src/models/Subject');
 const User = require('../../src/models/User');
+const Group = require('../../src/models/Group');
 const PasswordResetToken = require('../../src/models/PasswordResetToken');
+
+// These tests are about locks, so the account that makes the change does not matter
+const AUDIT = { actorId: '00000000-0000-4000-8000-00000000000a' };
 
 let app;
 let subject;
@@ -129,7 +135,10 @@ describe('Concurrent group placement', () => {
     const results = await raceOnLock(
       'SELECT 1 FROM groups WHERE id = $1 FOR UPDATE',
       [group.id],
-      [() => UserGroup.assignUserToGroup(a.id, group.id), () => UserGroup.assignUserToGroup(b.id, group.id)]
+      [
+        () => UserGroup.assignUserToGroup(a.id, group.id, {}, AUDIT),
+        () => UserGroup.assignUserToGroup(b.id, group.id, {}, AUDIT),
+      ]
     );
 
     expect(results.filter((r) => r.ok)).toHaveLength(1);
@@ -149,7 +158,7 @@ describe('Concurrent group placement', () => {
     const results = await raceOnLock(
       'SELECT 1 FROM groups WHERE id = $1 FOR UPDATE',
       [group.id],
-      users.map((u) => () => UserGroup.assignUserToGroup(u.id, group.id))
+      users.map((u) => () => UserGroup.assignUserToGroup(u.id, group.id, {}, AUDIT))
     );
 
     expect(results.filter((r) => r.ok)).toHaveLength(2);
@@ -157,8 +166,8 @@ describe('Concurrent group placement', () => {
   });
 
   describe.each([
-    ['a suspension', (subjectId, userId) => Subject.setMemberEnabled(subjectId, userId, false)],
-    ['a removal', (subjectId, userId) => Subject.removeUser(subjectId, userId, { regularUsersOnly: true })],
+    ['a suspension', (subjectId, userId) => Subject.setMemberEnabled(subjectId, userId, false, {}, AUDIT)],
+    ['a removal', (subjectId, userId) => Subject.removeUser(subjectId, userId, { regularUsersOnly: true }, AUDIT)],
   ])('when a placement races %s of the same member', (_name, endMembership) => {
     let group;
     let victim;
@@ -169,7 +178,7 @@ describe('Concurrent group placement', () => {
       await addUserToSubject(victim.id, subject.id);
     });
 
-    const place = () => UserGroup.assignUserToGroup(victim.id, group.id);
+    const place = () => UserGroup.assignUserToGroup(victim.id, group.id, {}, AUDIT);
     const end = () => endMembership(subject.id, victim.id);
     const race = (contenders) =>
       raceOnLock(
@@ -213,10 +222,11 @@ describe('Concurrent group placement', () => {
       managerRoleId = rows[0].id;
     });
 
-    const place = () => UserGroup.assignUserToGroup(student.id, group.id);
-    const promote = () => User.update(student.id, { roleId: managerRoleId });
-    const suspendAsManager = () => Subject.setMemberEnabled(subject.id, student.id, false, { regularUsersOnly: true });
-    const removeAsManager = () => Subject.removeUser(subject.id, student.id, { regularUsersOnly: true });
+    const place = () => UserGroup.assignUserToGroup(student.id, group.id, {}, AUDIT);
+    const promote = () => User.update(student.id, { roleId: managerRoleId }, AUDIT);
+    const suspendAsManager = () =>
+      Subject.setMemberEnabled(subject.id, student.id, false, { regularUsersOnly: true }, AUDIT);
+    const removeAsManager = () => Subject.removeUser(subject.id, student.id, { regularUsersOnly: true }, AUDIT);
     const race = (contenders) => raceOnLock('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [student.id], contenders);
 
     it('refuses the placement when the promotion commits first', async () => {
@@ -273,7 +283,7 @@ describe('Concurrent group placement', () => {
     const [deletion, placement] = await raceOnLock(
       'SELECT 1 FROM assignments WHERE id = $1 FOR UPDATE',
       [assignment.id],
-      [() => Assignment.delete(assignment.id), () => UserGroup.assignUserToGroup(u.id, group.id)]
+      [() => Assignment.delete(assignment.id, AUDIT), () => UserGroup.assignUserToGroup(u.id, group.id, {}, AUDIT)]
     );
 
     expect(deletion.ok).toBe(true);
@@ -290,11 +300,316 @@ describe('Concurrent group placement', () => {
   });
 });
 
+describe('Concurrent deletions', () => {
+  jest.setTimeout(60000);
+
+  let red;
+  let blue;
+  let student;
+
+  beforeEach(async () => {
+    red = await createGroup({ assignmentId: assignment.id, name: 'Red' });
+    blue = await createGroup({ assignmentId: assignment.id, name: 'Blue' });
+    student = await createUser({ username: 'leaver', email: 'leaver@test.com', role: 'user' });
+    await addUserToSubject(student.id, subject.id);
+    await addUserToGroup(student.id, red.id, assignment.id);
+  });
+
+  const historyOf = async (action) => {
+    const { rows } = await getPool().query('SELECT details FROM audit_log WHERE action = $1', [action]);
+    return rows.map((r) => r.details);
+  };
+  const takeOutOfGroup = () => UserGroup.removeFromGroup(student.id, assignment.id, red.id, AUDIT);
+  const deletions = [
+    ['a group', 'group.deleted', () => Group.delete(red.id, AUDIT)],
+    ['an assignment', 'assignment.deleted', () => Assignment.delete(assignment.id, AUDIT)],
+    ['a subject', 'subject.deleted', () => Subject.delete(subject.id, AUDIT)],
+  ];
+
+  // A plain count before the delete still sees the student who is leaving
+  it.each(deletions)('does not count a member who leaves while %s is deleted', async (_name, action, remove) => {
+    const results = await raceOnLock(
+      'SELECT 1 FROM user_groups WHERE user_id = $1 FOR UPDATE',
+      [student.id],
+      [takeOutOfGroup, remove]
+    );
+
+    expect(results.map((r) => r.ok)).toEqual([true, true]);
+    expect(await historyOf(action)).toEqual([expect.objectContaining({ groupMembers: 0 })]);
+    expect(await historyOf('group.member_removed')).toHaveLength(1);
+  });
+
+  it.each(deletions.slice(1))(
+    'does not count a group that is deleted while %s is deleted',
+    async (_name, action, remove) => {
+      const results = await raceOnLock(
+        'SELECT 1 FROM groups WHERE id = $1 FOR UPDATE',
+        [blue.id],
+        [() => Group.delete(blue.id, AUDIT), remove]
+      );
+
+      expect(results.map((r) => r.ok)).toEqual([true, true]);
+      expect(await historyOf(action)).toEqual([expect.objectContaining({ groups: 1, groupMembers: 1 })]);
+    }
+  );
+
+  it('records a student who leaves while the account is deleted only once', async () => {
+    const results = await raceOnLock(
+      'SELECT 1 FROM user_groups WHERE user_id = $1 FOR UPDATE',
+      [student.id],
+      [takeOutOfGroup, () => User.delete(student.id, AUDIT)]
+    );
+
+    expect(results.map((r) => r.ok)).toEqual([true, true]);
+    expect(await historyOf('group.member_removed')).toEqual([null]);
+    expect(await historyOf('user.deleted')).toHaveLength(1);
+  });
+
+  // A suspension holds the membership and then deletes the seat, so a deletion
+  // that takes the seat first would deadlock here.
+  it.each([
+    ['the subject', () => Subject.delete(subject.id, AUDIT)],
+    ['the account', () => User.delete(student.id, AUDIT)],
+  ])('does not deadlock when a suspension races the deletion of %s', async (_name, remove) => {
+    const results = await raceOnLock(
+      'SELECT 1 FROM user_subjects WHERE user_id = $1 FOR UPDATE',
+      [student.id],
+      [() => Subject.setMemberEnabled(subject.id, student.id, false, {}, AUDIT), remove]
+    );
+
+    expect(results.map((r) => r.ok)).toEqual([true, true]);
+  });
+});
+
+describe('Concurrent enrolment', () => {
+  // The suspension finds no membership, and the student is added before it
+  // continues. Without an early return it would then change a row it never read.
+  it('suspends nobody when the student is added after the check', async () => {
+    const student = await createUser({ username: 'joiner', email: 'joiner@test.com', role: 'user' });
+    const blocker = await getPool().connect();
+    try {
+      await blocker.query('BEGIN');
+      // Holds a suspension that goes on after its check, when it clears the groups
+      await blocker.query('LOCK TABLE user_groups IN SHARE ROW EXCLUSIVE MODE');
+      const suspension = Subject.setMemberEnabled(subject.id, student.id, false, {}, AUDIT).then(
+        (value) => ({ value }),
+        (err) => ({ err })
+      );
+      await Promise.race([suspension, waitForBlockedBackends(1)]);
+
+      await Subject.addUsers(subject.id, [student.id], AUDIT);
+      await blocker.query('COMMIT');
+
+      expect(await suspension).toEqual({ value: false });
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+    }
+
+    expect(await Subject.isMember(subject.id, student.id)).toBe(true);
+    const { rows } = await getPool().query('SELECT action FROM audit_log');
+    expect(rows.map((r) => r.action)).toEqual(['member.added']);
+  });
+});
+
+// The route finds the parent, and the parent is gone before the new row is saved.
+// The foreign key then refuses the row, which used to answer 500.
+describe('Creation while the parent is deleted', () => {
+  jest.setTimeout(60000);
+
+  let headers;
+
+  beforeEach(async () => {
+    headers = { authorization: `Bearer ${await loginAs(app, 'admin', 'AdminPass123!')}` };
+  });
+
+  /** Send the request while `remove` is ahead of it in the queue for the parent. */
+  async function postDuringDeletion(table, id, remove, url, payload) {
+    const post = async () => {
+      const res = await app.inject({ method: 'POST', url: `/api${url}`, headers, payload });
+      return { status: res.statusCode, body: res.json() };
+    };
+    const [deletion, response] = await raceOnLock(
+      `SELECT 1 FROM ${table} WHERE id = $1 FOR UPDATE`,
+      [id],
+      [remove, post]
+    );
+    expect(deletion.ok).toBe(true);
+    return response.value;
+  }
+  const postDuringSubjectDeletion = (url, payload) =>
+    postDuringDeletion('subjects', subject.id, () => Subject.delete(subject.id, AUDIT), url, payload);
+  const postDuringAssignmentDeletion = (url, payload) =>
+    postDuringDeletion('assignments', assignment.id, () => Assignment.delete(assignment.id, AUDIT), url, payload);
+
+  const historyActions = async () => {
+    const { rows } = await getPool().query('SELECT action FROM audit_log ORDER BY id');
+    return rows.map((r) => r.action);
+  };
+  const newAccount = (fields) => ({
+    username: 'late',
+    email: 'late@test.com',
+    firstName: 'Late',
+    lastName: 'Comer',
+    sendSetupEmail: false,
+    ...fields,
+  });
+
+  it('answers 404 for a new assignment', async () => {
+    const response = await postDuringSubjectDeletion('/assignments', { subjectId: subject.id, name: 'Late' });
+
+    expect(response).toEqual({ status: 404, body: { error: 'Subject not found' } });
+    expect(await historyActions()).toEqual(['subject.deleted']);
+  });
+
+  it.each([
+    ['a new group', '/groups', () => ({ assignmentId: assignment.id, name: 'Late' })],
+    [
+      'several new groups',
+      '/groups/bulk',
+      () => ({ assignmentId: assignment.id, groups: [{ name: 'Late 1' }, { name: 'Late 2' }] }),
+    ],
+  ])('answers 404 for %s', async (_name, url, payload) => {
+    const response = await postDuringAssignmentDeletion(url, payload());
+
+    expect(response).toEqual({ status: 404, body: { error: 'Assignment not found' } });
+    expect(await historyActions()).toEqual(['assignment.deleted']);
+  });
+
+  it('answers 404 for a student who is added to the subject', async () => {
+    await createUser({ username: 'joiner', email: 'joiner@test.com', role: 'user' });
+
+    const response = await postDuringSubjectDeletion(`/subjects/${subject.id}/users`, { email: 'joiner@test.com' });
+
+    expect(response).toEqual({ status: 404, body: { error: 'Subject not found' } });
+    expect(await historyActions()).toEqual(['subject.deleted']);
+  });
+
+  it('adds nobody when one of the accounts is deleted', async () => {
+    const leaver = await createUser({ username: 'leaver', email: 'leaver@test.com', role: 'user' });
+    const other = await createUser({ username: 'other', email: 'other@test.com', role: 'user' });
+
+    const response = await postDuringDeletion(
+      'users',
+      leaver.id,
+      () => User.delete(leaver.id, AUDIT),
+      `/subjects/${subject.id}/users`,
+      { userIds: [other.id, leaver.id] }
+    );
+
+    expect(response).toEqual({ status: 400, body: { error: 'One or more users do not exist' } });
+    expect(await Subject.isMember(subject.id, other.id)).toBe(false);
+    expect(await historyActions()).toEqual(['user.deleted']);
+  });
+
+  const accountExists = async () => {
+    const { rows } = await getPool().query(`SELECT 1 FROM users WHERE username = 'late'`);
+    return rows.length === 1;
+  };
+
+  it('answers 404 for an import and says that the accounts were kept', async () => {
+    const response = await postDuringSubjectDeletion('/users/import', {
+      subjectId: subject.id,
+      users: [{ username: 'late', email: 'late@test.com', firstName: 'Late' }],
+    });
+
+    expect(response).toEqual({
+      status: 404,
+      body: {
+        error:
+          'Import stopped while adding students to the subject: Subject not found. Accounts already created or updated were kept.',
+      },
+    });
+    expect(await accountExists()).toBe(true);
+  });
+
+  // The account is saved before the subject is used, so an error would be wrong
+  it.each([
+    [
+      'a student',
+      () => ({ subjectIds: [subject.id] }),
+      'User created but not added to one of the subjects: Subject not found',
+    ],
+    [
+      'a subject manager',
+      () => ({ role: 'subject_manager', managedSubjectIds: [subject.id] }),
+      'User created but not set as a manager of the chosen subjects: Subject not found',
+    ],
+  ])('creates the account of %s and warns about the subject', async (_name, fields, warning) => {
+    const response = await postDuringSubjectDeletion('/users', newAccount(fields()));
+
+    expect(response).toEqual({ status: 201, body: expect.objectContaining({ warning }) });
+    expect(await accountExists()).toBe(true);
+  });
+});
+
+// The route finds the row, and the row is gone before the update, which then
+// changes nothing. Without a check the answer is a success.
+describe('Update while the row is deleted', () => {
+  jest.setTimeout(60000);
+
+  let user;
+
+  beforeEach(async () => {
+    user = await createUser({ username: 'leaver', email: 'leaver@test.com', role: 'user' });
+  });
+
+  it.each([
+    [
+      'a renamed subject',
+      () => ({
+        row: ['subjects', subject.id],
+        remove: () => Subject.delete(subject.id, AUDIT),
+        as: ['admin', 'AdminPass123!'],
+        put: [`/subjects/${subject.id}`, { name: 'Renamed' }],
+      }),
+      'Subject not found',
+    ],
+    [
+      'a renamed assignment',
+      () => ({
+        row: ['assignments', assignment.id],
+        remove: () => Assignment.delete(assignment.id, AUDIT),
+        as: ['admin', 'AdminPass123!'],
+        put: [`/assignments/${assignment.id}`, { name: 'Renamed' }],
+      }),
+      'Assignment not found',
+    ],
+    [
+      'a changed password',
+      () => ({
+        row: ['users', user.id],
+        remove: () => User.delete(user.id, AUDIT),
+        as: [user.username, user.password],
+        put: [`/users/${user.id}/password`, { currentPassword: user.password, newPassword: 'NewPass123!' }],
+      }),
+      'User not found',
+    ],
+  ])('answers 404 for %s', async (_name, build, error) => {
+    const { row, remove, as, put } = build();
+    const headers = { authorization: `Bearer ${await loginAs(app, ...as)}` };
+    const [table, id] = row;
+    const [url, payload] = put;
+
+    const [deletion, response] = await raceOnLock(
+      `SELECT 1 FROM ${table} WHERE id = $1 FOR UPDATE`,
+      [id],
+      [remove, () => app.inject({ method: 'PUT', url: `/api${url}`, headers, payload })]
+    );
+
+    expect(deletion.ok).toBe(true);
+    expect({ status: response.value.statusCode, body: response.value.json() }).toEqual({
+      status: 404,
+      body: { error },
+    });
+  });
+});
+
 describe('Concurrent manager assignment', () => {
   jest.setTimeout(60000);
 
-  // Without the subject lock both replacements delete first, then both
-  // insert, and the subject ends with managers nobody asked for.
+  // Without the subject lock both replacements change the set at once, and the
+  // subject ends with managers nobody asked for.
   it('keeps only the last set when two replacements race', async () => {
     const a = await createUser({ username: 'am_a', email: 'am_a@test.com', role: 'subject_manager' });
     const b = await createUser({ username: 'am_b', email: 'am_b@test.com', role: 'subject_manager' });
@@ -302,7 +617,7 @@ describe('Concurrent manager assignment', () => {
     const results = await raceOnLock(
       'SELECT 1 FROM subjects WHERE id = $1 FOR UPDATE',
       [subject.id],
-      [() => Subject.setManagers(subject.id, [a.id]), () => Subject.setManagers(subject.id, [b.id])]
+      [() => Subject.setManagers(subject.id, [a.id], AUDIT), () => Subject.setManagers(subject.id, [b.id], AUDIT)]
     );
 
     expect(results.every((r) => r.ok)).toBe(true);
@@ -319,10 +634,10 @@ describe('Concurrent manager assignment', () => {
       userRoleId = rows[0].id;
     });
 
-    const demote = () => User.update(manager.id, { roleId: userRoleId });
+    const demote = () => User.update(manager.id, { roleId: userRoleId }, AUDIT);
     const writers = [
-      ['the managers dialog', () => Subject.setManagers(subject.id, [manager.id])],
-      ['account creation', () => Subject.addManagedSubjects(manager.id, [subject.id])],
+      ['the managers dialog', () => Subject.setManagers(subject.id, [manager.id], AUDIT)],
+      ['account creation', () => Subject.addManagedSubjects(manager.id, [subject.id], AUDIT)],
     ];
     const race = (contenders) => raceOnLock('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [manager.id], contenders);
 
@@ -364,7 +679,7 @@ describe('Concurrent manager assignment', () => {
     const results = await raceOnLock(
       'SELECT 1 FROM users WHERE id = $1 FOR UPDATE',
       [lowId],
-      [() => Subject.setManagers(subject.id, ids), () => User.deleteMany(ids)]
+      [() => Subject.setManagers(subject.id, ids, AUDIT), () => User.deleteMany(ids, AUDIT)]
     );
 
     expect(results).toEqual([expect.objectContaining({ ok: true }), expect.objectContaining({ ok: true })]);
@@ -401,7 +716,7 @@ describe('Concurrent password links', () => {
     const { token } = await PasswordResetToken.create(user.id, 'reset', 1);
 
     const [deletion, redemption] = await raceOnUser([
-      () => User.deleteMany([user.id]),
+      () => User.deleteMany([user.id], AUDIT),
       () => PasswordResetToken.redeem(token, 'new-hash'),
     ]);
 
@@ -431,9 +746,9 @@ describe('Concurrent administrative changes', () => {
     await getPool().query(`UPDATE users SET enabled = true WHERE username = 'admin'`);
   });
 
-  const remove = (id) => User.deleteMany([id]);
-  const disable = (id) => User.update(id, { enabled: false });
-  const demote = (id) => User.update(id, { roleId: userRoleId });
+  const remove = (id) => User.deleteMany([id], AUDIT);
+  const disable = (id) => User.update(id, { enabled: false }, AUDIT);
+  const demote = (id) => User.update(id, { roleId: userRoleId }, AUDIT);
 
   // Hold both admin rows, not the advisory lock: without the advisory lock each
   // change counts the other admin as a survivor before it blocks.

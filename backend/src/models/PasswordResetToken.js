@@ -1,5 +1,8 @@
 const crypto = require('crypto');
 const pool = require('../db/pool');
+const AuditLog = require('./AuditLog');
+
+const { ACTIONS } = AuditLog;
 
 class PasswordResetToken {
   /**
@@ -11,8 +14,11 @@ class PasswordResetToken {
    * @param {string} userId
    * @param {'reset'|'setup'} tokenType
    * @param {number} expiresInHours
+   * @param {import('./AuditLog').Audit|null} [audit] Set when staff send a setup
+   *   email. Requests from the public forms are not recorded: anyone can make
+   *   them, and they change nothing on the account.
    */
-  static async create(userId, tokenType = 'reset', expiresInHours = 24) {
+  static async create(userId, tokenType = 'reset', expiresInHours = 24, audit = null) {
     const token = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000);
@@ -27,6 +33,9 @@ class PasswordResetToken {
          RETURNING *`,
         [userId, tokenHash, tokenType, expiresAt]
       );
+      if (audit) {
+        await AuditLog.record(client, audit, [{ action: ACTIONS.USER_SETUP_EMAIL_REQUESTED, userId }]);
+      }
       await client.query('COMMIT');
       // Expose the raw token to callers (for email links); only the hash is persisted
       return { ...result.rows[0], token };
@@ -105,6 +114,13 @@ class PasswordResetToken {
           : `UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
         [passwordHash, record.user_id]
       );
+      await AuditLog.record(client, { actorId: record.user_id }, [
+        {
+          action: ACTIONS.USER_PASSWORD_CHANGED,
+          userId: record.user_id,
+          details: { via: `${record.token_type}_link` },
+        },
+      ]);
 
       await client.query('COMMIT');
       return { userId: record.user_id, tokenType: record.token_type };

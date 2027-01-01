@@ -143,7 +143,9 @@ async function groupsRoutes(fastify, _options) {
           return reply.code(409).send({ error: 'Group name already exists' });
         }
 
-        const newGroup = await Group.create(assignmentId, name, enabled !== false, maxMembers ?? null);
+        const newGroup = await Group.create(assignmentId, name, enabled !== false, maxMembers ?? null, {
+          actorId: request.user.id,
+        });
 
         return reply.code(201).send({
           message: 'Group created successfully',
@@ -160,6 +162,9 @@ async function groupsRoutes(fastify, _options) {
         // loses the race here rather than at the application precheck.
         if (error.code === '23505') {
           return reply.code(409).send({ error: 'Group name already exists' });
+        }
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
         }
         logger.error('Create group error', { err: error.message, code: error.code });
         return reply.code(500).send({ error: 'Failed to create group' });
@@ -219,13 +224,16 @@ async function groupsRoutes(fastify, _options) {
           return reply.code(409).send({ error: `One or more group names already exist: ${conflictNames}` });
         }
 
-        const groups = await Group.bulkCreate(assignmentId, parsed);
+        const groups = await Group.bulkCreate(assignmentId, parsed, { actorId: request.user.id });
 
         return reply.code(201).send({
           message: 'Groups created successfully',
           groups,
         });
       } catch (error) {
+        if (error.statusCode && error.statusCode < 500) {
+          return reply.code(error.statusCode).send({ error: error.message });
+        }
         logger.error('Bulk create groups error', { err: error.message, code: error.code });
         if (error.code === '23505') {
           return reply.code(409).send({ error: 'One or more group names already exist' });
@@ -284,7 +292,7 @@ async function groupsRoutes(fastify, _options) {
 
         // Validates a lowered maxMembers against the live count under the group
         // lock, so a concurrent join cannot land between check and write.
-        const updatedGroup = await Group.updateWithCapacityCheck(groupId, updates);
+        const updatedGroup = await Group.updateWithCapacityCheck(groupId, updates, { actorId: request.user.id });
         if (!updatedGroup) {
           return reply.code(404).send({ error: 'Group not found' });
         }
@@ -347,7 +355,7 @@ async function groupsRoutes(fastify, _options) {
           }
         }
 
-        const deleted = await Group.bulkDelete(uniqueIds);
+        const deleted = await Group.bulkDelete(uniqueIds, { actorId: request.user.id });
         return reply.send({ message: 'Groups deleted successfully', deleted });
       } catch (error) {
         logger.error('Bulk delete groups error', { err: error.message, code: error.code });
@@ -383,7 +391,7 @@ async function groupsRoutes(fastify, _options) {
           return reply;
         }
 
-        await Group.delete(groupId);
+        await Group.delete(groupId, { actorId: request.user.id });
 
         return reply.send({ message: 'Group deleted successfully' });
       } catch (error) {
@@ -431,7 +439,12 @@ async function groupsRoutes(fastify, _options) {
         // capacity (409) via errors carrying a statusCode.
         // enforcePolicy: the lock/enabled checks above are a fast path for a clear
         // error message; the transaction re-checks them from the locked rows.
-        await UserGroup.assignUserToGroup(userId, groupId, { replace: false, enforcePolicy: true });
+        await UserGroup.assignUserToGroup(
+          userId,
+          groupId,
+          { replace: false, enforcePolicy: true },
+          { actorId: userId }
+        );
 
         return reply.send({ message: 'Successfully joined group', groupId, groupName: group.name });
       } catch (error) {
@@ -476,7 +489,13 @@ async function groupsRoutes(fastify, _options) {
         // Delete only if the membership still points at this group, so a
         // reassignment made after the caller loaded the page is not silently
         // removed by their stale leave request.
-        const removed = await UserGroup.leaveGroup(userId, group.assignment_id, groupId, { enforcePolicy: !exempt });
+        const removed = await UserGroup.leaveGroup(
+          userId,
+          group.assignment_id,
+          groupId,
+          { enforcePolicy: !exempt },
+          { actorId: userId }
+        );
         if (!removed) {
           return reply.code(400).send({ error: 'You are not a member of this group' });
         }

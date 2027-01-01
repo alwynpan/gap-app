@@ -337,7 +337,7 @@ describe('Groups Routes', () => {
         { user: adminUser(), body: { assignmentId: ASSIGNMENT_ID, name: 'New Group' } },
         reply
       );
-      expect(Group.create).toHaveBeenCalledWith(ASSIGNMENT_ID, 'New Group', true, null);
+      expect(Group.create).toHaveBeenCalledWith(ASSIGNMENT_ID, 'New Group', true, null, { actorId: ADMIN_ID });
       expect(reply.code).toHaveBeenCalledWith(201);
       expect(reply.send).toHaveBeenCalledWith({
         message: 'Group created successfully',
@@ -359,7 +359,7 @@ describe('Groups Routes', () => {
         { user: amUser(), body: { assignmentId: ASSIGNMENT_ID, name: 'Limited', enabled: false, maxMembers: 5 } },
         reply
       );
-      expect(Group.create).toHaveBeenCalledWith(ASSIGNMENT_ID, 'Limited', false, 5);
+      expect(Group.create).toHaveBeenCalledWith(ASSIGNMENT_ID, 'Limited', false, 5, { actorId: AM_ID });
       expect(reply.code).toHaveBeenCalledWith(201);
       expect(reply.send).toHaveBeenCalledWith(
         expect.objectContaining({ group: expect.objectContaining({ maxMembers: 5, enabled: false }) })
@@ -494,10 +494,14 @@ describe('Groups Routes', () => {
         },
         reply
       );
-      expect(Group.bulkCreate).toHaveBeenCalledWith(ASSIGNMENT_ID, [
-        { name: 'Team A', enabled: true, maxMembers: null },
-        { name: 'Team B', enabled: false, maxMembers: 4 },
-      ]);
+      expect(Group.bulkCreate).toHaveBeenCalledWith(
+        ASSIGNMENT_ID,
+        [
+          { name: 'Team A', enabled: true, maxMembers: null },
+          { name: 'Team B', enabled: false, maxMembers: 4 },
+        ],
+        { actorId: ADMIN_ID }
+      );
       expect(reply.code).toHaveBeenCalledWith(201);
       expect(reply.send).toHaveBeenCalledWith({ message: 'Groups created successfully', groups: created });
     });
@@ -572,7 +576,7 @@ describe('Groups Routes', () => {
       await handlers['/groups/:id_put'](request, reply);
       expect(mockFastify.assertManagesSubject).toHaveBeenCalledWith(request, reply, SUBJECT_ID);
       expect(reply.code).toHaveBeenCalledWith(403);
-      expect(Group.update).not.toHaveBeenCalled();
+      expect(Group.updateWithCapacityCheck).not.toHaveBeenCalled();
     });
 
     it('rejects invalid body (maxMembers non-positive)', async () => {
@@ -583,7 +587,7 @@ describe('Groups Routes', () => {
         reply
       );
       expect(reply.code).toHaveBeenCalledWith(400);
-      expect(Group.update).not.toHaveBeenCalled();
+      expect(Group.updateWithCapacityCheck).not.toHaveBeenCalled();
     });
 
     it('rejects rename when name is taken by a different group in the assignment', async () => {
@@ -597,7 +601,7 @@ describe('Groups Routes', () => {
       expect(Group.findByName).toHaveBeenCalledWith(ASSIGNMENT_ID, 'Taken');
       expect(reply.code).toHaveBeenCalledWith(409);
       expect(reply.send).toHaveBeenCalledWith({ error: 'Group name already exists' });
-      expect(Group.update).not.toHaveBeenCalled();
+      expect(Group.updateWithCapacityCheck).not.toHaveBeenCalled();
     });
 
     it('allows rename when the matching name belongs to the same group', async () => {
@@ -610,7 +614,11 @@ describe('Groups Routes', () => {
         reply
       );
       expect(reply.code).not.toHaveBeenCalledWith(409);
-      expect(Group.updateWithCapacityCheck).toHaveBeenCalledWith(GROUP_ID, { name: 'Team A', enabled: undefined });
+      expect(Group.updateWithCapacityCheck).toHaveBeenCalledWith(
+        GROUP_ID,
+        { name: 'Team A', enabled: undefined },
+        { actorId: ADMIN_ID }
+      );
     });
 
     it('surfaces the model capacity refusal when maxMembers is below the member count', async () => {
@@ -644,11 +652,15 @@ describe('Groups Routes', () => {
         { user: adminUser(), params: { id: GROUP_ID }, body: { maxMembers: 5 } },
         reply
       );
-      expect(Group.updateWithCapacityCheck).toHaveBeenCalledWith(GROUP_ID, {
-        name: undefined,
-        enabled: undefined,
-        maxMembers: 5,
-      });
+      expect(Group.updateWithCapacityCheck).toHaveBeenCalledWith(
+        GROUP_ID,
+        {
+          name: undefined,
+          enabled: undefined,
+          maxMembers: 5,
+        },
+        { actorId: ADMIN_ID }
+      );
       expect(reply.send).toHaveBeenCalledWith({
         message: 'Group updated successfully',
         group: { id: GROUP_ID, name: 'Team A', max_members: 5 },
@@ -663,11 +675,15 @@ describe('Groups Routes', () => {
         { user: adminUser(), params: { id: GROUP_ID }, body: { maxMembers: null } },
         reply
       );
-      expect(Group.updateWithCapacityCheck).toHaveBeenCalledWith(GROUP_ID, {
-        name: undefined,
-        enabled: undefined,
-        maxMembers: null,
-      });
+      expect(Group.updateWithCapacityCheck).toHaveBeenCalledWith(
+        GROUP_ID,
+        {
+          name: undefined,
+          enabled: undefined,
+          maxMembers: null,
+        },
+        { actorId: ADMIN_ID }
+      );
     });
 
     it('updates enabled flag only', async () => {
@@ -675,7 +691,11 @@ describe('Groups Routes', () => {
       Group.updateWithCapacityCheck.mockResolvedValue({ id: GROUP_ID, name: 'Team A', enabled: false });
       const reply = mockReply();
       await handlers['/groups/:id_put']({ user: amUser(), params: { id: GROUP_ID }, body: { enabled: false } }, reply);
-      expect(Group.updateWithCapacityCheck).toHaveBeenCalledWith(GROUP_ID, { name: undefined, enabled: false });
+      expect(Group.updateWithCapacityCheck).toHaveBeenCalledWith(
+        GROUP_ID,
+        { name: undefined, enabled: false },
+        { actorId: AM_ID }
+      );
     });
 
     it('handles error when updating group', async () => {
@@ -739,7 +759,7 @@ describe('Groups Routes', () => {
       Group.delete.mockResolvedValue({ id: GROUP_ID, name: 'Team A' });
       const reply = mockReply();
       await handlers['/groups/:id_delete']({ user: adminUser(), params: { id: GROUP_ID } }, reply);
-      expect(Group.delete).toHaveBeenCalledWith(GROUP_ID);
+      expect(Group.delete).toHaveBeenCalledWith(GROUP_ID, { actorId: ADMIN_ID });
       expect(reply.send).toHaveBeenCalledWith({ message: 'Group deleted successfully' });
     });
 
@@ -820,7 +840,7 @@ describe('Groups Routes', () => {
         reply
       );
       expect(mockFastify.assertManagesSubject).not.toHaveBeenCalled();
-      expect(Group.bulkDelete).toHaveBeenCalledWith([GROUP_ID, OTHER_GROUP_ID]);
+      expect(Group.bulkDelete).toHaveBeenCalledWith([GROUP_ID, OTHER_GROUP_ID], { actorId: ADMIN_ID });
       expect(reply.send).toHaveBeenCalledWith({ message: 'Groups deleted successfully', deleted: 2 });
     });
 
@@ -937,10 +957,15 @@ describe('Groups Routes', () => {
       const { handlers } = setupRoute();
       const reply = mockReply();
       await handlers['/groups/:id/join_post']({ user: plainUser(), params: { id: GROUP_ID } }, reply);
-      expect(UserGroup.assignUserToGroup).toHaveBeenCalledWith(USER_ID, GROUP_ID, {
-        replace: false,
-        enforcePolicy: true,
-      });
+      expect(UserGroup.assignUserToGroup).toHaveBeenCalledWith(
+        USER_ID,
+        GROUP_ID,
+        {
+          replace: false,
+          enforcePolicy: true,
+        },
+        { actorId: USER_ID }
+      );
       expect(reply.send).toHaveBeenCalledWith({
         message: 'Successfully joined group',
         groupId: GROUP_ID,
@@ -1040,7 +1065,13 @@ describe('Groups Routes', () => {
       });
       const reply = mockReply();
       await handlers['/groups/:id/leave_post']({ user: adminUser(), params: { id: GROUP_ID } }, reply);
-      expect(UserGroup.leaveGroup).toHaveBeenCalledWith(ADMIN_ID, ASSIGNMENT_ID, GROUP_ID, { enforcePolicy: false });
+      expect(UserGroup.leaveGroup).toHaveBeenCalledWith(
+        ADMIN_ID,
+        ASSIGNMENT_ID,
+        GROUP_ID,
+        { enforcePolicy: false },
+        { actorId: ADMIN_ID }
+      );
       expect(reply.code).not.toHaveBeenCalledWith(403);
     });
 
@@ -1075,7 +1106,13 @@ describe('Groups Routes', () => {
       UserGroup.leaveGroup.mockResolvedValue(null);
       const reply = mockReply();
       await handlers['/groups/:id/leave_post']({ user: plainUser(), params: { id: GROUP_ID } }, reply);
-      expect(UserGroup.leaveGroup).toHaveBeenCalledWith(USER_ID, ASSIGNMENT_ID, GROUP_ID, { enforcePolicy: true });
+      expect(UserGroup.leaveGroup).toHaveBeenCalledWith(
+        USER_ID,
+        ASSIGNMENT_ID,
+        GROUP_ID,
+        { enforcePolicy: true },
+        { actorId: USER_ID }
+      );
       expect(reply.code).toHaveBeenCalledWith(400);
       expect(reply.send).toHaveBeenCalledWith({ error: 'You are not a member of this group' });
     });
@@ -1089,14 +1126,26 @@ describe('Groups Routes', () => {
       await handlers['/groups/:id/leave_post']({ user: plainUser(), params: { id: GROUP_ID } }, reply);
       expect(reply.code).toHaveBeenCalledWith(400);
       expect(reply.send).toHaveBeenCalledWith({ error: 'You are not a member of this group' });
-      expect(UserGroup.leaveGroup).toHaveBeenCalledWith(USER_ID, ASSIGNMENT_ID, GROUP_ID, { enforcePolicy: true });
+      expect(UserGroup.leaveGroup).toHaveBeenCalledWith(
+        USER_ID,
+        ASSIGNMENT_ID,
+        GROUP_ID,
+        { enforcePolicy: true },
+        { actorId: USER_ID }
+      );
     });
 
     it('leaves group successfully', async () => {
       const { handlers } = setupRoute();
       const reply = mockReply();
       await handlers['/groups/:id/leave_post']({ user: plainUser(), params: { id: GROUP_ID } }, reply);
-      expect(UserGroup.leaveGroup).toHaveBeenCalledWith(USER_ID, ASSIGNMENT_ID, GROUP_ID, { enforcePolicy: true });
+      expect(UserGroup.leaveGroup).toHaveBeenCalledWith(
+        USER_ID,
+        ASSIGNMENT_ID,
+        GROUP_ID,
+        { enforcePolicy: true },
+        { actorId: USER_ID }
+      );
       expect(reply.send).toHaveBeenCalledWith({ message: 'Successfully left group' });
     });
 
