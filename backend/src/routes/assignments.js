@@ -192,6 +192,9 @@ async function assignmentsRoutes(fastify, _options) {
         }
 
         const updated = await Assignment.update(assignmentId, { name: body.name }, { actorId: request.user.id });
+        if (!updated) {
+          return reply.code(404).send({ error: 'Assignment not found' });
+        }
         return reply.send({ message: 'Assignment updated successfully', assignment: updated });
       } catch (error) {
         // Migration 016 enforces case-insensitive names, so a concurrent create

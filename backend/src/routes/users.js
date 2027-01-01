@@ -679,7 +679,10 @@ async function usersRoutes(fastify, _options) {
           return reply.code(401).send({ error: 'Current password is incorrect' });
         }
 
-        await User.updatePassword(userId, newPassword, { actorId: request.user.id });
+        const updated = await User.updatePassword(userId, newPassword, { actorId: request.user.id });
+        if (!updated) {
+          return reply.code(404).send({ error: 'User not found' });
+        }
 
         return reply.send({ message: 'Password updated successfully' });
       } catch (error) {

@@ -543,6 +543,68 @@ describe('Creation while the parent is deleted', () => {
   });
 });
 
+// The route finds the row, and the row is gone before the update, which then
+// changes nothing. Without a check the answer is a success.
+describe('Update while the row is deleted', () => {
+  jest.setTimeout(60000);
+
+  let user;
+
+  beforeEach(async () => {
+    user = await createUser({ username: 'leaver', email: 'leaver@test.com', role: 'user' });
+  });
+
+  it.each([
+    [
+      'a renamed subject',
+      () => ({
+        row: ['subjects', subject.id],
+        remove: () => Subject.delete(subject.id, AUDIT),
+        as: ['admin', 'AdminPass123!'],
+        put: [`/subjects/${subject.id}`, { name: 'Renamed' }],
+      }),
+      'Subject not found',
+    ],
+    [
+      'a renamed assignment',
+      () => ({
+        row: ['assignments', assignment.id],
+        remove: () => Assignment.delete(assignment.id, AUDIT),
+        as: ['admin', 'AdminPass123!'],
+        put: [`/assignments/${assignment.id}`, { name: 'Renamed' }],
+      }),
+      'Assignment not found',
+    ],
+    [
+      'a changed password',
+      () => ({
+        row: ['users', user.id],
+        remove: () => User.delete(user.id, AUDIT),
+        as: [user.username, user.password],
+        put: [`/users/${user.id}/password`, { currentPassword: user.password, newPassword: 'NewPass123!' }],
+      }),
+      'User not found',
+    ],
+  ])('answers 404 for %s', async (_name, build, error) => {
+    const { row, remove, as, put } = build();
+    const headers = { authorization: `Bearer ${await loginAs(app, ...as)}` };
+    const [table, id] = row;
+    const [url, payload] = put;
+
+    const [deletion, response] = await raceOnLock(
+      `SELECT 1 FROM ${table} WHERE id = $1 FOR UPDATE`,
+      [id],
+      [remove, () => app.inject({ method: 'PUT', url: `/api${url}`, headers, payload })]
+    );
+
+    expect(deletion.ok).toBe(true);
+    expect({ status: response.value.statusCode, body: response.value.json() }).toEqual({
+      status: 404,
+      body: { error },
+    });
+  });
+});
+
 describe('Concurrent manager assignment', () => {
   jest.setTimeout(60000);
 

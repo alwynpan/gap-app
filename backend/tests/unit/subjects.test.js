@@ -352,6 +352,19 @@ describe('Subjects Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ error: 'Subject not found' });
     });
 
+    it('returns 404 when the subject is deleted before the update', async () => {
+      const { handlers, mockReply } = setup();
+      Subject.findById.mockResolvedValue({ id: SUBJECT_ID, name: 'Old' });
+      Subject.findByName.mockResolvedValue(null);
+      Subject.update.mockResolvedValue(undefined);
+      await handlers['/subjects/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: SUBJECT_ID }, body: { name: 'New' } },
+        mockReply
+      );
+      expect(mockReply.code).toHaveBeenCalledWith(404);
+      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Subject not found' });
+    });
+
     it('rejects duplicate name owned by a different subject', async () => {
       const { handlers, mockReply } = setup();
       Subject.findById.mockResolvedValue({ id: SUBJECT_ID, name: 'Old' });

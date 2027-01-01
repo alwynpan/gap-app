@@ -205,6 +205,9 @@ async function subjectsRoutes(fastify, _options) {
         }
 
         const updated = await Subject.update(subjectId, { name: body.name }, { actorId: request.user.id });
+        if (!updated) {
+          return reply.code(404).send({ error: 'Subject not found' });
+        }
         return reply.send({ message: 'Subject updated successfully', subject: updated });
       } catch (error) {
         // Migration 016 enforces case-insensitive names, so a concurrent create

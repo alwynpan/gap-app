@@ -2943,6 +2943,29 @@ describe('Users Routes', () => {
       expect(mockReply.send).toHaveBeenCalledWith({ message: 'Password updated successfully' });
     });
 
+    it('returns 404 when the account is deleted before the update', async () => {
+      const mockFastify = createMockFastify();
+      const handlers = captureHandlers(mockFastify);
+      const userId = '00000000-0000-4000-8000-000000000001';
+      User.findById.mockResolvedValue({ id: userId, username: 'testuser' });
+      User.findByUsername.mockResolvedValue({ id: userId, password_hash: 'hashed' });
+      User.verifyPassword.mockResolvedValue(true);
+      User.updatePassword.mockResolvedValue(undefined);
+      const usersRoutes = require('../../src/routes/users');
+      usersRoutes(mockFastify, {});
+      const mockReply = { code: jest.fn().mockReturnThis(), send: jest.fn() };
+      await handlers['/users/:id/password_put'](
+        {
+          user: { id: userId, role: 'user' },
+          params: { id: userId },
+          body: { currentPassword: 'correct', newPassword: 'newpass123' },
+        },
+        mockReply
+      );
+      expect(mockReply.code).toHaveBeenCalledWith(404);
+      expect(mockReply.send).toHaveBeenCalledWith({ error: 'User not found' });
+    });
+
     it('returns 404 when user not found', async () => {
       const mockFastify = createMockFastify();
       const handlers = captureHandlers(mockFastify);

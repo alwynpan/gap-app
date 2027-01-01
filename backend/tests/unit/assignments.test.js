@@ -380,6 +380,19 @@ describe('Assignments Routes', () => {
       expect(mockReply.code).toHaveBeenCalledWith(404);
     });
 
+    it('returns 404 when the assignment is deleted before the update', async () => {
+      const { handlers, mockReply } = setup();
+      Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'Old' });
+      Assignment.findByName.mockResolvedValue(null);
+      Assignment.update.mockResolvedValue(undefined);
+      await handlers['/assignments/:id_put'](
+        { user: { id: ADMIN_ID, role: 'admin' }, params: { id: ASSIGNMENT_ID }, body: { name: 'New' } },
+        mockReply
+      );
+      expect(mockReply.code).toHaveBeenCalledWith(404);
+      expect(mockReply.send).toHaveBeenCalledWith({ error: 'Assignment not found' });
+    });
+
     it('rejects duplicate name owned by a different assignment in the same subject', async () => {
       const { handlers, mockReply } = setup();
       Assignment.findById.mockResolvedValue({ id: ASSIGNMENT_ID, subject_id: SUBJECT_ID, name: 'Old' });
