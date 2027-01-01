@@ -403,16 +403,19 @@ describe('Subject Model', () => {
       expect(result).toBe(true);
     });
 
-    it('returns false when the user is not a member', async () => {
-      mockClient.query
-        .mockResolvedValueOnce({}) // BEGIN
-        .mockResolvedValueOnce({ rows: [] }) // lock user_subjects row (absent)
-        .mockResolvedValueOnce({ rows: [] }) // DELETE user_groups
-        .mockResolvedValueOnce({ rowCount: 0 }) // UPDATE user_subjects
-        .mockResolvedValueOnce({}); // COMMIT
+    it.each([true, false])('changes nothing when the user is not a member (enabled: %p)', async (enabled) => {
+      // Any later statement would match a row: the user may be added right after the check
+      mockClient.query.mockResolvedValue({ rows: [], rowCount: 1 });
 
-      const result = await Subject.setMemberEnabled(SUBJECT_ID, USER_ID, false, {}, AUDIT);
+      const result = await Subject.setMemberEnabled(SUBJECT_ID, USER_ID, enabled, {}, AUDIT);
+
       expect(result).toBe(false);
+      expect(mockClient.query.mock.calls.map(([sql]) => sql)).toEqual([
+        'BEGIN',
+        expect.stringContaining('FROM user_subjects'),
+        'COMMIT',
+      ]);
+      expect(mockClient.release).toHaveBeenCalled();
     });
 
     it('rolls back and re-throws on error', async () => {

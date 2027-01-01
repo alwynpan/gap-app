@@ -130,6 +130,17 @@ function deletedStudentRows({ admin: actor, student: user, subject, assignment, 
   ];
 }
 
+/** Deleting a group also ends the placement of everyone in it. */
+function deletedGroupRows({ manager: actor, subject, assignment }, group, members) {
+  const place = { actor, subject, assignment, group };
+  return [
+    row({ action: 'group.deleted', ...place, details: { groupMembers: members.length } }),
+    ...members.map((user) =>
+      row({ action: 'group.member_removed', ...place, user, details: { cause: 'group.deleted' } })
+    ),
+  ];
+}
+
 const CASES = [
   {
     name: 'registering an account',
@@ -674,7 +685,24 @@ const CASES = [
         subject: w.subject,
         assignment: w.assignment,
         group: { id: w.red.id, name: 'Crimson' },
-        details: { fields: ['name', 'maxMembers'], previousName: 'Red' },
+        details: { fields: ['name', 'maxMembers'], previousName: 'Red', maxMembers: { from: null, to: 4 } },
+      }),
+    ],
+  },
+  {
+    name: 'disabling a group and removing its limit',
+    route: 'PUT /api/groups/:id',
+    as: 'manager',
+    prepare: (w) => getPool().query('UPDATE groups SET max_members = 4 WHERE id = $1', [w.red.id]),
+    request: (w) => ({ method: 'PUT', url: `/groups/${w.red.id}`, payload: { enabled: false, maxMembers: null } }),
+    expected: (w) => [
+      row({
+        action: 'group.updated',
+        actor: w.manager,
+        subject: w.subject,
+        assignment: w.assignment,
+        group: w.red,
+        details: { fields: ['enabled', 'maxMembers'], enabled: false, maxMembers: { from: 4, to: null } },
       }),
     ],
   },
@@ -683,36 +711,27 @@ const CASES = [
     route: 'DELETE /api/groups/:id',
     as: 'manager',
     request: (w) => ({ method: 'DELETE', url: `/groups/${w.red.id}` }),
-    expected: (w) => [
-      row({
-        action: 'group.deleted',
-        actor: w.manager,
-        subject: w.subject,
-        assignment: w.assignment,
-        group: w.red,
-        details: { groupMembers: 1 },
-      }),
-    ],
+    expected: (w) => deletedGroupRows(w, w.red, [w.student]),
   },
   {
     name: 'deleting several groups',
     route: 'DELETE /api/groups/bulk',
     as: 'manager',
-    request: (w) => ({ method: 'DELETE', url: '/groups/bulk', payload: { ids: [w.red.id, w.blue.id] } }),
-    expected: (w) =>
-      [
-        [w.red, 1],
-        [w.blue, 0],
-      ].map(([group, groupMembers]) =>
-        row({
-          action: 'group.deleted',
-          actor: w.manager,
-          subject: w.subject,
-          assignment: w.assignment,
-          group,
-          details: { groupMembers },
-        })
-      ),
+    prepare: async (w) => {
+      w.green = await createGroup({ assignmentId: w.assignment.id, name: 'Green' });
+      await addUserToSubject(w.newcomer.id, w.subject.id);
+      await addUserToGroup(w.newcomer.id, w.blue.id, w.assignment.id);
+    },
+    request: (w) => ({
+      method: 'DELETE',
+      url: '/groups/bulk',
+      payload: { ids: [w.red.id, w.blue.id, w.green.id] },
+    }),
+    expected: (w) => [
+      ...deletedGroupRows(w, w.red, [w.student]),
+      ...deletedGroupRows(w, w.blue, [w.newcomer]),
+      ...deletedGroupRows(w, w.green, []),
+    ],
   },
   {
     name: 'joining a group',

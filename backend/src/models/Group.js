@@ -38,8 +38,26 @@ function describeUpdate(before, after) {
   if (fields.length === 0) {
     return [];
   }
-  const details = { fields, ...(fields.includes('name') && { previousName: before.name }) };
+  const details = {
+    fields,
+    ...(fields.includes('name') && { previousName: before.name }),
+    ...(fields.includes('enabled') && { enabled: after.enabled }),
+    ...(fields.includes('maxMembers') && { maxMembers: { from: before.max_members, to: after.max_members } }),
+  };
   return [{ action: ACTIONS.GROUP_UPDATED, groupId: after.id, details }];
+}
+
+/** The history entries for a deleted group: the group itself, then everyone who was in it. */
+function describeDeletion(groupId, members) {
+  return [
+    { action: ACTIONS.GROUP_DELETED, groupId, details: { groupMembers: members.length } },
+    ...members.map((m) => ({
+      action: ACTIONS.GROUP_MEMBER_REMOVED,
+      userId: m.user_id,
+      groupId,
+      details: { cause: ACTIONS.GROUP_DELETED },
+    })),
+  ];
 }
 
 /** Lock, record and delete the groups that exist. Returns the deleted rows. */
@@ -49,19 +67,20 @@ function deleteGroups(ids, audit) {
     const { rows: doomed } = await client.query('SELECT id FROM groups WHERE id = ANY($1) ORDER BY id FOR UPDATE', [
       ids,
     ]);
-    // Counted from the rows deleted here, because a member may be leaving right now
+    // Taken from the rows deleted here, because a member may be leaving right now
     const { rows: members } = await client.query(
-      'DELETE FROM user_groups WHERE group_id = ANY($1) RETURNING group_id',
+      'DELETE FROM user_groups WHERE group_id = ANY($1) RETURNING group_id, user_id',
       [ids]
     );
     await AuditLog.record(
       client,
       audit,
-      doomed.map(({ id }) => ({
-        action: ACTIONS.GROUP_DELETED,
-        groupId: id,
-        details: { groupMembers: members.filter((m) => m.group_id === id).length },
-      }))
+      doomed.flatMap(({ id }) =>
+        describeDeletion(
+          id,
+          members.filter((m) => m.group_id === id)
+        )
+      )
     );
     const result = await client.query('DELETE FROM groups WHERE id = ANY($1) RETURNING *', [ids]);
     return result.rows;

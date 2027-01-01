@@ -287,8 +287,8 @@ Migration `020_audit_log.sql` adds the history table (`audit_log`). It is non-de
 
 The backend records every change to accounts, subjects, assignments, groups and memberships in the `audit_log` table.
 Each row shows who made the change, what changed, which account it was about, and when. A change and its row are saved
-together or not at all. If someone loses groups or subjects because of another change, such as a deleted account, each
-one has its own row.
+together or not at all. If someone loses groups or subjects because of another change, such as a deleted account or a
+deleted group, each one has its own row. Deleting a whole subject or assignment writes one row with counts instead.
 
 - **Access:** only admins may see the history. The app has no page or API endpoint for it yet.
 - **Personal data:** a row identifies people by account ID only. If an account is updated, the row lists the changed

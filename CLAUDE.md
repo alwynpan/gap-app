@@ -164,16 +164,19 @@ the history exact counts.
 History of changes (`audit_log`, migration 020): every change to an account, subject, assignment, group or membership
 writes a row in the same transaction, so neither is saved without the other. A route with several steps (create a
 student, enrol, place, send a link) still commits each step on its own, each with its own row. Only admins may ever read
-it, and no endpoint returns it yet. Every model method that changes data takes `audit` as its **last** argument
+it, and no endpoint returns it yet. Model methods that make a recorded change take `audit` as their **last** argument
 (`{ actorId, source: 'import' }`; self-registration passes `{ selfRegistered: true }`), and `AuditLog.record` throws
-when there is no actor. Rows name people by ID only and never hold personal data: an account update lists the changed
-fields, not their values (only the role and the enabled flag keep theirs). Subject, assignment and group names are saved
-in the row, and the table has no foreign keys, so rows outlive what they describe; record a deletion before deleting. A
-change that alters nothing writes no row. Deleting a subject or assignment writes one row with counts; suspending or
-removing someone, changing their role or deleting their account also writes one row per group or subject they lose, with
-the `cause`. Logins and forgot-password requests are not recorded. `services/auditCleanup.js` deletes rows older than
-two years when the server starts and then once a day. `tests/integration/audit.test.js` fails when a route that changes
-data has no history case.
+when there is no actor. `PasswordResetToken` has two exceptions: `redeem` takes no `audit` because the owner of the link
+is the actor, and `create` has an optional one and records nothing without it, so a route where staff send a link must
+pass it. Rows name people by ID only and never hold personal data: an account update lists the changed fields, not their
+values (only the role and the enabled flag keep theirs). A group update also keeps the new enabled flag and the old and
+new member limit. Subject, assignment and group names are saved in the row, and the table has no foreign keys, so rows
+outlive what they describe; record a deletion before deleting. A change that alters nothing writes no row. Deleting a
+subject or assignment writes one row with counts; suspending or removing someone, changing their role, deleting their
+account or deleting a group also writes one row per group or subject that someone loses, with the `cause`. Logins and
+forgot-password requests are not recorded. `backend/src/services/auditCleanup.js` deletes rows older than two years when
+the server starts and then once a day. `backend/tests/integration/audit.test.js` fails when a route that changes data
+has no history case.
 
 Identity is case-insensitive for both username (migration 012) and email (migration 015), with `LOWER()` unique indexes
 and lowercasing at the Zod boundary. Migration 016 adds the same for subject/assignment/group names, which the models

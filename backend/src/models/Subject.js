@@ -364,20 +364,26 @@ class Subject {
         'SELECT enabled FROM user_subjects WHERE subject_id = $1 AND user_id = $2 FOR UPDATE',
         [subjectId, userId]
       );
+      // The user may be added right after this check, so the update must not run
+      if (before.rows.length === 0) {
+        await client.query('COMMIT');
+        return false;
+      }
 
       const leftGroups =
         enabled === false ? await removeFromSubjectGroups(client, subjectId, userId, ACTIONS.MEMBER_SUSPENDED) : [];
 
-      const result = await client.query(
-        'UPDATE user_subjects SET enabled = $3 WHERE subject_id = $1 AND user_id = $2',
-        [subjectId, userId, enabled]
-      );
-      const changed = result.rowCount > 0 && before.rows[0].enabled !== enabled;
+      await client.query('UPDATE user_subjects SET enabled = $3 WHERE subject_id = $1 AND user_id = $2', [
+        subjectId,
+        userId,
+        enabled,
+      ]);
+      const changed = before.rows[0].enabled !== enabled;
       const action = enabled ? ACTIONS.MEMBER_ENABLED : ACTIONS.MEMBER_SUSPENDED;
       await AuditLog.record(client, audit, [...(changed ? [{ action, userId, subjectId }] : []), ...leftGroups]);
 
       await client.query('COMMIT');
-      return result.rowCount > 0;
+      return true;
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;

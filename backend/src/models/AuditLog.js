@@ -33,7 +33,7 @@ const ACTIONS = Object.freeze({
 const RETENTION = '2 years';
 
 /**
- * Who made a change, and how. Every model method that changes data takes one.
+ * Who made a change, and how. Model methods that make a recorded change take one.
  *
  * @typedef {object} Audit
  * @property {string} actorId The account that made the change.

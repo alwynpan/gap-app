@@ -56,10 +56,10 @@ backend/
 | `subjects.test.js`    |    68 | Subject CRUD, managers, enrolment, per-subject suspension, cascade deletion  |
 | `auth.test.js`        |    34 | Login, registration, password reset, principal revocation                    |
 | `migrations.test.js`  |    12 | Legacy pre-UUID database upgrade and convergence with a fresh install        |
-| `concurrency.test.js` |    32 | Overlapping placements, deletions, admin and manager changes, password links |
-| `audit.test.js`       |    99 | History of changes: one case per route that changes data, and clean-up       |
+| `concurrency.test.js` |    33 | Overlapping placements, deletions, admin and manager changes, password links |
+| `audit.test.js`       |   101 | History of changes: one case per route that changes data, and clean-up       |
 | `server.test.js`      |     1 | Health check used by the production Docker image                             |
-| **Total**             |   467 |                                                                              |
+| **Total**             |   470 |                                                                              |
 
 Sections below detail selected suites; `subjects.test.js` and `assignments.test.js` follow the same table conventions.
 
@@ -244,7 +244,7 @@ upgrade outages shipped (a UUID foreign key to a still-INTEGER `users.id`, and a
 
 ---
 
-### `audit.test.js` — 99 tests
+### `audit.test.js` — 101 tests
 
 `CASES` holds at least one request for each route that changes data. When you add such a route, add a case for it. If
 you do not, the first test fails.

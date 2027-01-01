@@ -380,6 +380,37 @@ describe('Concurrent deletions', () => {
   });
 });
 
+describe('Concurrent enrolment', () => {
+  // The suspension finds no membership, and the student is added before it
+  // continues. Without an early return it would then change a row it never read.
+  it('suspends nobody when the student is added after the check', async () => {
+    const student = await createUser({ username: 'joiner', email: 'joiner@test.com', role: 'user' });
+    const blocker = await getPool().connect();
+    try {
+      await blocker.query('BEGIN');
+      // Holds a suspension that goes on after its check, when it clears the groups
+      await blocker.query('LOCK TABLE user_groups IN SHARE ROW EXCLUSIVE MODE');
+      const suspension = Subject.setMemberEnabled(subject.id, student.id, false, {}, AUDIT).then(
+        (value) => ({ value }),
+        (err) => ({ err })
+      );
+      await Promise.race([suspension, waitForBlockedBackends(1)]);
+
+      await Subject.addUsers(subject.id, [student.id], AUDIT);
+      await blocker.query('COMMIT');
+
+      expect(await suspension).toEqual({ value: false });
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+    }
+
+    expect(await Subject.isMember(subject.id, student.id)).toBe(true);
+    const { rows } = await getPool().query('SELECT action FROM audit_log');
+    expect(rows.map((r) => r.action)).toEqual(['member.added']);
+  });
+});
+
 describe('Concurrent manager assignment', () => {
   jest.setTimeout(60000);
 
